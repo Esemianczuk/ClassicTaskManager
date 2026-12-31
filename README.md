@@ -1,20 +1,33 @@
-# Classic Task Manager for Linux
+# Classic Task Manager + wintop
 
-A Windows XP Classic–style task manager for Linux desktops. Follow a window to its worker processes, find out which one is holding GPU memory, or pull up a green-on-black graph for every logical CPU.
+Windows Classic–style task management for Linux, on the **desktop** and in the **terminal**. Follow a window to its worker processes, find out what's holding GPU memory, or end an entire process tree.
 
-![Classic Task Manager switching between 64 logical CPU graphs, sortable application totals, an RTX 4090 and four physical drives](docs/classic-task-manager.gif)
+![Task Manager fades into wintop on matching views of 64 logical CPUs, an RTX 4090, four physical drives and application totals](docs/classic-task-manager.gif)
 
-*Recorded on a Ryzen Threadripper 7970X with 32 cores and 64 threads, a GeForce RTX 4090, a WD_BLACK SN850X, two Samsung 870 QVO SSDs and a 20 TB HDD. The demo replays real measurements at an accelerated pace. Window and process names are masked. Account names, PIDs and device identifiers are omitted.*
+Both interfaces replay the same measurements at an accelerated pace. Each fade holds one sample so you can compare the readings. Window titles and process names are masked. Usernames and PIDs are omitted.
+
+**Recorded on** a Ryzen Threadripper 7970X, a GeForce RTX 4090, a WD_BLACK SN850X, two Samsung 870 QVO SSDs and a 20 TB hard drive.
+
+[Desktop demo](docs/desktop.gif) · [Terminal demo](docs/wintop.gif) · [Reading the counters](#reading-the-counters) · [Process controls](#process-controls)
+
+## Quick start
+
+| Interface | Launch after installation | Try it |
+| --- | --- | --- |
+| [Task Manager](#desktop-installation) | `taskmgr` | Right-click the CPU graph and choose one graph per logical CPU. |
+| [wintop](#wintop-in-a-terminal) | `wintop --logical` | Press **7** for the GPU, **8** for drives, and **z** to expand a graph. |
+
+Both versions share eight tabs, Linux counters and process identity checks. You can install either one independently. To get the source on Ubuntu, run
+
+```sh
+sudo apt install git
+git clone https://github.com/Esemianczuk/ClassicTaskManager.git
+cd ClassicTaskManager
+```
 
 ## wintop in a terminal
 
-**wintop** brings the eight tabs, live counters and process controls to a Linux terminal. It uses Python's curses module and runs independently of the desktop app. Both interfaces use the same sampling code and process identity checks.
-
-![wintop switching to per-CPU history on a 64-thread Threadripper, then showing an RTX 4090 and four physical drives](docs/wintop.gif)
-
-*Captured in xterm with live readings at half-second intervals and played back faster. The GPU graph is expanded to keep client names out of the recording.*
-
-From the directory containing `wintop.py`, run the following on Ubuntu. The terminal version has no Qt dependency.
+Run in a local terminal or over SSH. The terminal interface uses Python's curses module and runs without Qt.
 
 ```sh
 sudo apt install python3-psutil python3-dbus libxcb1 libxcb-res0
@@ -52,19 +65,17 @@ Use a UTF-8 terminal with 256 colors for the blue title bar, gray controls and g
 | **i**, **y**, **r** | Inspect all row fields and application accounting notes, copy selected fields with X11 `xclip`, or open Resource Monitor. |
 | **?**, **q** | Show help or quit. Esc dismisses a dialog. |
 
-Processes starts without a selection so the busiest entries stay in view. Select a row to follow that process through refreshes. When it exits, the selection clears. Settings and filters last for the current session. Over SSH, Processes is the default without a display. Applications needs a local X11 window manager. Services and Users need D-Bus, and the NVIDIA view needs the driver’s NVML library. Missing measurements appear as dashes. Check snapshots before sharing them because titles, paths and command arguments can contain private data.
+The Processes tab opens without a selection so the busiest entries stay in view. Select a row to follow that process through refreshes. When it exits, the selection clears. Settings and filters last for the current session. Over SSH, Processes is the default without a display. Applications needs a local X11 window manager. Services and Users need D-Bus, and the NVIDIA view needs the driver’s NVML library. Missing measurements appear as dashes. Check snapshots before sharing them because titles, paths and command arguments can contain private data.
 
 ## Desktop installation
 
 Tested on Ubuntu 22.04 with Budgie, X11 and Python 3.10. The Applications tab needs an EWMH window manager and XRes to verify local window ownership. The GPU view uses the NVIDIA driver's NVML library. Other views work without an NVIDIA card.
 
-On Ubuntu, install the system packages and run from a checkout.
+From the checkout, install the desktop dependencies and launch Task Manager.
 
 ```sh
 sudo apt install python3-pyqt5 python3-psutil python3-dbus libxcb1 libxcb-res0 \
-    xdg-user-dirs desktop-file-utils libglib2.0-bin git
-git clone https://github.com/Esemianczuk/ClassicTaskManager.git
-cd ClassicTaskManager
+    xdg-user-dirs desktop-file-utils libglib2.0-bin
 /usr/bin/python3 -B taskmgr.py
 ```
 
