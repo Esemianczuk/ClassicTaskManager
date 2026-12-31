@@ -55,7 +55,13 @@ Manager::Manager() : Classic(nullptr, "Task Manager", false) {
         t->menu = [this, t](Row r, QPoint p) { context(t, r, p); };
     }
     connect(tabs, &QTabWidget::currentChanged, this, [this] { tabChanged(); });
-    tabs->setCurrentIndex(std::clamp(prefs.value("tab", 3).toInt(), 0, 7));
+    // Retain the v0.1 and original Python preference IDs for upgrades and rollbacks.
+    const int old = std::clamp(prefs.value("tab", 3).toInt(), 0, 7);
+    const int originalOrder[] = {0, 1, 2, 3, 5, 6, 4, 7};
+    const auto saved = prefs.value("combined").toString();
+    if (saved == "side-by-side" || saved == "stacked")
+        combined->setMode(saved == "stacked" ? Layout::Rows : Layout::Columns);
+    selectPage(originalOrder[old]);
     tabChanged();
     buttonsChanged();
     setWindowFlag(Qt::WindowStaysOnTopHint, top->isChecked());
@@ -156,7 +162,8 @@ void Manager::pages() {
         controls->addWidget(b);
     }
     appsPage->addLayout(controls);
-    connect(apps, &QTableView::doubleClicked, this, [this] { windowAction("switch", apps->selected()); });
+    connect(apps, &QTableView::doubleClicked, this,
+            [this] { windowAction("switch", apps->selected()); });
 
     auto* processPage = page("Processes");
     proc = new Table("Processes", P_COLUMNS, {"pid", "start"}, "cpu", true);
@@ -205,6 +212,9 @@ void Manager::pages() {
     connect(findSvc, &QLineEdit::textChanged, this, &Manager::filterServices);
     perf = new Performance(this);
     tabs->addTab(perf, "Performance");
+    gpu = new Graphics(this);
+    tabs->addTab(gpu, "GPU");
+    combined = new Combined(this);
     net = new Networking(this);
     tabs->addTab(net, "Networking");
 
@@ -219,8 +229,6 @@ void Manager::pages() {
         userButtons << b;
     }
     userPage->addLayout(controls);
-    gpu = new Graphics(this);
-    tabs->addTab(gpu, "GPU");
     drives = new Drives;
     tabs->addTab(drives, "Drives");
     tables = {apps, proc, svc, net->apps, net->adapters, users, gpu->table, drives->table};
@@ -229,7 +237,9 @@ void Manager::pages() {
 }
 void Manager::menus() {
     auto* file = bar->addMenu("&File");
-    command(file, "&New Task (Run...)", [this] { runTask(this); })->setShortcut(QKeySequence("Ctrl+N"));
+    command(file, "&New Task (Run...)", [this] {
+        runTask(this);
+    })->setShortcut(QKeySequence("Ctrl+N"));
     file->addSeparator();
     command(file, "E&xit Task Manager", [this] { close(); })->setShortcut(QKeySequence("Alt+F4"));
     auto* opts = bar->addMenu("&Options");
@@ -272,8 +282,8 @@ void Manager::menus() {
     tempAction->setVisible(false);
     cpuMenu = view->addMenu("CPU &History");
     group = new QActionGroup(this);
-    total =
-        command(cpuMenu, "&All CPUs (one graph)", [this] { toggle(false, kernelTimes->isChecked()); });
+    total = command(cpuMenu, "&All CPUs (one graph)",
+                    [this] { toggle(false, kernelTimes->isChecked()); });
     logical = command(cpuMenu, "&Logical CPUs (one graph per CPU)",
                       [this] { toggle(true, kernelTimes->isChecked()); });
     for (auto* a : {total, logical}) {
@@ -281,7 +291,8 @@ void Manager::menus() {
         a->setCheckable(true);
     }
     kernelTimes = option(view, "Show &Kernel Times", "kernelTimes", false);
-    connect(kernelTimes, &QAction::triggered, this, [this](bool k) { toggle(logical->isChecked(), k); });
+    connect(kernelTimes, &QAction::triggered, this,
+            [this](bool k) { toggle(logical->isChecked(), k); });
     cpuPopup = new QMenu(this);
     cpuPopup->addActions(group->actions());
     cpuPopup->addSeparator();
@@ -296,19 +307,24 @@ void Manager::menus() {
     });
     auto* help = bar->addMenu("&Help");
     command(help, "Task Manager &Help", [this] {
-        message(this, "Task Manager Help",
-                "Right-click a process for actions and details. Ctrl+F searches processes, services or "
-                "network applications.\n\nRight-click the CPU chart to see logical processors and kernel "
-                "time. Hover for GHz. View → Temperatures lists available sensors.\n\nDouble-click a "
-                "graph to switch compact mode. F5 refreshes measurements.");
+        message(
+            this, "Task Manager Help",
+            "Right-click a process for actions and details. Ctrl+F searches processes, services or "
+            "network applications.\n\n"
+            "Click + between Performance and GPU to combine their graphs. Drag the divider "
+            "to resize, use the arrow to switch layouts or click − to separate.\n\n"
+            "Right-click the CPU chart to see logical processors and kernel "
+            "time. Hover for GHz. View → Temperatures lists available sensors.\n\nDouble-click a "
+            "graph to switch compact mode. F5 refreshes measurements.");
     })->setShortcut(Qt::Key_F1);
     command(help, "&About Task Manager", [this] {
         message(this, "About Task Manager",
-                S("Classic Task Manager ") + ctm_version() + "\n\n" + QSysInfo::prettyProductName() +
-                    "\nRust core and Qt " + qVersion());
+                S("Classic Task Manager ") + ctm_version() + "\n\n" +
+                    QSysInfo::prettyProductName() + "\nRust core and Qt " + qVersion());
     });
     new QShortcut(QKeySequence("Ctrl+F"), this, [this] { find(); });
-    new QShortcut(QKeySequence("Alt+Space"), this, [this] { title->menu(mapToGlobal(QPoint(4, 24))); });
+    new QShortcut(QKeySequence("Alt+Space"), this,
+                  [this] { title->menu(mapToGlobal(QPoint(4, 24))); });
     new QShortcut(QKeySequence("Ctrl+Shift+F"), this, [this] { compact(); });
 }
 void Manager::setupTray() {
@@ -367,24 +383,35 @@ Table* Manager::current() const {
         return proc;
     case 2:
         return svc;
+    case 3:
+        return combined->merged() && !gpu->clients->isHidden() && !gpu->table->isHidden()
+                   ? gpu->table
+                   : nullptr;
     case 4:
-        return net->tabs->currentIndex() ? net->adapters : net->apps;
-    case 5:
-        return users;
-    case 6:
         return gpu->table;
+    case 5:
+        return net->tabs->currentIndex() ? net->adapters : net->apps;
+    case 6:
+        return users;
     case 7:
         return drives->table;
     default:
         return nullptr;
     }
 }
+void Manager::selectPage(int index) {
+    if (index == tabs->indexOf(gpu) && combined->merged())
+        tabs->setCurrentWidget(perf);
+    else
+        tabs->setCurrentIndex(index);
+}
 void Manager::tabChanged() {
     auto* t = current();
     windowMenu->menuAction()->setVisible(t == apps);
     selectColumns->setVisible(t != nullptr);
-    cpuMenu->menuAction()->setVisible(!t);
-    kernelTimes->setVisible(!t && snapshot["cpu"].toArray().at(0).toArray().at(1).isDouble());
+    cpuMenu->menuAction()->setVisible(tabs->currentWidget() == perf);
+    kernelTimes->setVisible(tabs->currentWidget() == perf &&
+                            snapshot["cpu"].toArray().at(0).toArray().at(1).isDouble());
     if (t == proc)
         filterProcesses();
     else if (t == svc)
@@ -441,6 +468,8 @@ void Manager::compact() {
     for (QWidget* w : QList<QWidget*>{title, bar, tabs->tabBar(), status})
         w->setVisible(!small);
     perf->compact(small);
+    if (combined->merged())
+        combined->updateView(small);
     if (small) {
         normal = size();
         pad->setContentsMargins(0, 0, 0, 0);
@@ -466,8 +495,8 @@ bool Manager::eventFilter(QObject* obj, QEvent* e) {
             return false;
         bool chart = dynamic_cast<Graph*>(w) || dynamic_cast<Meter*>(w);
         if (e->type() == QEvent::MouseButtonDblClick &&
-            (chart || w == wrapper || w == tabs || w == perf || w == tabs->tabBar() || w == status ||
-             (small && (w == this || w == body || w == tabs->currentWidget())))) {
+            (chart || w == wrapper || w == tabs || w == perf || w == tabs->tabBar() ||
+             w == status || (small && (w == this || w == body || w == tabs->currentWidget())))) {
             compact();
             return true;
         }
@@ -518,7 +547,7 @@ void Manager::apply(Row s) {
     for (const auto& r : data)
         index.insert(r["pid"].toInteger(), r);
     perf->sample(snapshot, small);
-    kernelTimes->setVisible(current() == nullptr &&
+    kernelTimes->setVisible(tabs->currentWidget() == perf &&
                             snapshot["cpu"].toArray().at(0).toArray().at(1).isDouble());
     tempAction->setVisible(!snapshot["temperatures"].toArray().isEmpty());
     net->sample(snapshot);
@@ -550,8 +579,8 @@ void Manager::apply(Row s) {
                           "Commit Charge: " + unit(std::floor(num(mem["Committed_AS"]) / 1048576)) +
                               "M / " + unit(std::floor(num(mem["CommitLimit"]) / 1048576)) + "M"};
     if (!mem["Committed_AS"].isDouble() || !mem["CommitLimit"].isDouble())
-        values[3] =
-            "Physical Memory: " + sizeText(num(mem["InUse"])) + " / " + sizeText(num(mem["MemTotal"]));
+        values[3] = "Physical Memory: " + sizeText(num(mem["InUse"])) + " / " +
+                    sizeText(num(mem["MemTotal"]));
     for (int i = 0; i < 4; i++)
         labels[i]->setText(values[i]);
     labels[3]->setToolTip("Physical Memory: " + sizeText(num(mem["InUse"])) + " / " +
@@ -584,7 +613,8 @@ void Manager::closeEvent(QCloseEvent* e) {
         if (p)
             p->close();
     prefs.setValue("geometry", saveGeometry());
-    prefs.setValue("tab", tabs->currentIndex());
+    const int storedOrder[] = {0, 1, 2, 3, 6, 4, 5, 7};
+    prefs.setValue("tab", storedOrder[tabs->currentIndex()]);
     prefs.setValue("speed", timer.interval() ? timer.interval() : 1000);
     prefs.setValue("top", top->isChecked());
     prefs.setValue("trayHide", trayHide->isChecked());

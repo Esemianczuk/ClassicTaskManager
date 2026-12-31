@@ -27,6 +27,10 @@ def launch(args, *other, **kwargs):
 
 
 class WintopPTY(reference.WintopPTY):
+    def _key(self, key):
+        # Keep the pinned suite navigating by the original tab positions.
+        return super()._key({b"5": b"6", b"6": b"7", b"7": b"5"}.get(key, key))
+
     def _launch(self, *args):
         with patch.object(reference.subprocess, "Popen", side_effect=launch):
             super()._launch(*args)

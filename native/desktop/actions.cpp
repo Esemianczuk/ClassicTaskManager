@@ -286,8 +286,10 @@ void Manager::processMenu(Row r, QPoint pt) {
                 const auto cards = rows(snapshot["gpus"]);
                 for (int i = 0; i < cards.size(); i++)
                     if (cards[i]["processes"].toObject().contains(str(r["pid"]))) {
-                        tabs->setCurrentWidget(gpu);
-                        gpu->findChild<QComboBox*>()->setCurrentIndex(i);
+                        selectPage(tabs->indexOf(gpu));
+                        gpu->selectDevice(i);
+                        if (combined->merged())
+                            combined->openClients();
                         gpu->table->pick("pid", r["pid"], r["start"]);
                         gpu->table->setFocus();
                         return;

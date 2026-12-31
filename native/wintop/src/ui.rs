@@ -4,7 +4,7 @@ use crate::{
     screen::*,
     spec::*,
     table::*,
-    App,
+    App, Merge, TAB_ORDER,
 };
 use chrono::Local;
 use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
@@ -24,7 +24,22 @@ impl App {
     pub fn item(&self) -> Option<&V> {
         self.views[self.page].item(self.raw())
     }
+    pub fn combined(&self) -> bool {
+        self.merge.is_some() && self.page == GPU
+    }
     pub fn tab(&mut self, n: usize) {
+        // The combined view uses the same live GPU client table and selection
+        // as the standalone GPU tab. Keep the requested tab for separation.
+        let n = if matches!(n, PERF | GPU) {
+            self.pair_tab = n;
+            if self.merge.is_some() {
+                GPU
+            } else {
+                n
+            }
+        } else {
+            n
+        };
         if n != self.page {
             self.compact = false
         }
@@ -96,6 +111,8 @@ impl App {
                     | "j"
                     | "cpu"
                     | "view"
+                    | "+"
+                    | "-"
             )
         {
             return;
@@ -112,11 +129,25 @@ impl App {
                 self.refresh = true;
                 self.message("Refreshing...")
             }
-            "tab" | "backtab" => self.tab(
-                (if page == ADAPTERS { NET } else { page } + if k == "tab" { 1 } else { 7 }) % 8,
-            ),
+            "+" => self.menu("+", None),
+            "-" if self.merge.is_some() => {
+                self.merge = None;
+                if page == GPU {
+                    self.tab(self.pair_tab);
+                }
+            }
+            "tab" | "backtab" => {
+                let page = if page == ADAPTERS { NET } else { page };
+                let pos = TAB_ORDER.iter().position(|&p| p == page).unwrap();
+                let step = if k == "tab" { 1 } else { 7 };
+                let mut next = TAB_ORDER[(pos + step) % 8];
+                if self.merge.is_some() && next == PERF && page == GPU {
+                    next = SVC;
+                }
+                self.tab(next)
+            }
             "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" => {
-                self.tab((k.as_bytes()[0] - b'1') as usize)
+                self.tab(TAB_ORDER[(k.as_bytes()[0] - b'1') as usize])
             }
             "z" | "esc" if self.compact => self.compact = false,
             "z" if matches!(page, NET | ADAPTERS | DISKS | PERF | GPU) => self.compact = true,
@@ -133,7 +164,9 @@ impl App {
                 }
             }
             "c" | "k" => {
-                self.tab(PERF);
+                if !self.combined() {
+                    self.tab(PERF);
+                }
                 if k == "c" {
                     self.opt.logical ^= true
                 } else if self.kernel_times() {
@@ -253,7 +286,7 @@ impl App {
             .map(|(_, h)| *h);
         if let Some(d) = self.popup.as_mut() {
             match h {
-                None if matches!(d.mode, Mode::Menu) => self.popup = None,
+                None if matches!(d.mode, Mode::Menu | Mode::Merge) => self.popup = None,
                 _ if right => (),
                 Some(Hit::Item(i)) => {
                     d.pos = i;
@@ -276,6 +309,7 @@ impl App {
             return true;
         }
         match h {
+            Some(Hit::Cmd("+" | "-")) if right => self.key("+"),
             Some(Hit::Cmd(k)) if !right => self.key(k),
             Some(Hit::Tab(page)) if !right => self.tab(page),
             Some(Hit::Sort(k)) => {
@@ -285,31 +319,32 @@ impl App {
                     self.sort(k)
                 }
             }
-            Some(hit @ (Hit::Row(_) | Hit::Plot)) => {
+            Some(hit @ (Hit::Row(_) | Hit::Plot(_))) => {
                 let tag = if let Hit::Row(i) = hit {
                     let raw = source(&self.s, self.page, &self.opt);
                     self.views[self.page].choose(raw, Some(i));
                     let Some(r) = self.item() else { return true };
                     format!("{}{}", self.page, id(self.page, r))
                 } else {
-                    format!("plot{}", self.page)
+                    format!("{hit:?}")
                 };
                 if right {
-                    let menu = if hit == Hit::Plot {
-                        match self.page {
-                            PERF => "cpu",
-                            GPU => "gpu",
-                            _ => "view",
-                        }
-                    } else {
-                        "actions"
+                    let menu = match hit {
+                        Hit::Plot(PERF) => "cpu",
+                        Hit::Plot(GPU) => "gpu",
+                        Hit::Plot(_) => "view",
+                        _ => "actions",
                     };
                     self.menu(menu, Some((x, y)));
                     self.last_click = None;
                 } else if self.last_click.as_ref().is_some_and(|(t, when)| {
                     t == &tag && when.elapsed() < Duration::from_millis(400)
                 }) {
-                    self.key(if hit == Hit::Plot { "z" } else { "enter" });
+                    self.key(if matches!(hit, Hit::Plot(_)) {
+                        "z"
+                    } else {
+                        "enter"
+                    });
                     self.last_click = None
                 } else {
                     self.last_click = Some((tag, Instant::now()))
@@ -369,14 +404,20 @@ impl App {
         } else {
             &["Apps", "Proc", "Svc", "CPU", "Net", "User", "GPU", "Disk"]
         };
-        let extra = w - 2 - labels.iter().map(|s| s.len() as i32 + 3).sum::<i32>();
+        let extra = w
+            - 4
+            - i32::from(self.merge.is_some())
+            - labels.iter().map(|s| s.len() as i32 + 3).sum::<i32>();
         x = 1;
-        for (i, label) in labels.iter().enumerate() {
+        for (i, page) in TAB_ORDER.into_iter().enumerate() {
+            let label = labels[page];
             let title = format!("{} {label}", i + 1);
             let n = title.len()
                 + (extra.div_euclid(8) + i32::from((i as i32) < extra.rem_euclid(8))).clamp(0, 4)
                     as usize;
-            let active = self.page == i || (self.page == ADAPTERS && i == NET);
+            let active = self.page == page
+                || (self.page == ADAPTERS && page == NET)
+                || (self.combined() && page == PERF);
             let margin = n - title.len();
             let left = margin / 2 + (margin & n & 1);
             c.button(
@@ -384,11 +425,22 @@ impl App {
                 2,
                 &format!("{}{title}{}", " ".repeat(left), " ".repeat(margin - left)),
                 if active { Tab } else { Face },
-                Hit::Tab(i),
+                Hit::Tab(page),
             );
             x += n as i32;
-            c.put(x, 2, "│", Shade);
-            x += 1;
+            if page == PERF {
+                if self.merge.is_some() {
+                    c.button(x, 2, "[-]", Active, Hit::Cmd("-"));
+                    c.button(x + 3, 2, "▼", Active, Hit::Cmd("+"));
+                    x += 4;
+                } else {
+                    c.button(x, 2, "[+]", Blue, Hit::Cmd("+"));
+                    x += 3;
+                }
+            } else {
+                c.put(x, 2, "│", Shade);
+                x += 1;
+            }
         }
     }
     fn network_tabs(&self, c: &mut Canvas, a: Area) -> Area {
@@ -449,6 +501,31 @@ impl App {
         };
         a.at(0, n, a.w, a.h - n)
     }
+    fn combined_plots(&self, c: &mut Canvas, a: Area, layout: Merge) -> Area {
+        // Share a full-width client table so both orientations keep room for
+        // the process name, GPU counters, and sortable columns.
+        let clients = if self.compact || self.shared_gpu() || list(&self.s["gpus"]).is_empty() {
+            0
+        } else {
+            (a.h / 4).clamp(2, 12)
+        };
+        let h = a.h - clients;
+        let (cpu, gpu) = match layout {
+            Merge::Stacked => {
+                let top = (h * 6 / 11).min(h - 4);
+                (a.at(0, 0, a.w, top), a.at(0, top, a.w, h - top))
+            }
+            Merge::SideBySide => {
+                let left = a.w / 2;
+                (a.at(0, 0, left, h), a.at(left, 0, a.w - left, h))
+            }
+        };
+        self.plots.performance(c, cpu, &self.s, &self.opt, true);
+        self.plots.graphics(c, gpu, &self.s, self.opt.device, true);
+        c.hit(cpu, Hit::Plot(PERF));
+        c.hit(gpu, Hit::Plot(GPU));
+        a.at(0, h, a.w, clients)
+    }
     fn content(&mut self, c: &mut Canvas, mut a: Area) {
         let page = self.page;
         if self.s.is_null() {
@@ -457,14 +534,19 @@ impl App {
             return;
         }
         if page == PERF {
-            self.plots.performance(c, a, &self.s, &self.opt);
-            c.hit(a, Hit::Plot);
+            self.plots.performance(c, a, &self.s, &self.opt, false);
+            c.hit(a, Hit::Plot(PERF));
             return;
         }
         if matches!(page, NET | ADAPTERS) {
             a = self.network_tabs(c, a)
         }
-        if matches!(page, NET | ADAPTERS | GPU | DISKS) {
+        if let (GPU, Some(layout)) = (page, self.merge) {
+            a = self.combined_plots(c, a, layout);
+            if a.h == 0 {
+                return;
+            }
+        } else if matches!(page, NET | ADAPTERS | GPU | DISKS) {
             let h = if self.compact || (page == GPU && self.shared_gpu()) {
                 a.h
             } else {
@@ -472,7 +554,9 @@ impl App {
             };
             let plot = a.at(0, 0, a.w, h);
             match page {
-                GPU => self.plots.graphics(c, plot, &self.s, self.opt.device),
+                GPU => self
+                    .plots
+                    .graphics(c, plot, &self.s, self.opt.device, false),
                 NET => self.plots.network(
                     c,
                     plot,
@@ -484,7 +568,7 @@ impl App {
                     .plots
                     .transfers(c, plot, &self.s, self.item(), page == DISKS),
             }
-            c.hit(plot, Hit::Plot);
+            c.hit(plot, Hit::Plot(page));
             if h == a.h {
                 return;
             }
@@ -572,6 +656,32 @@ impl App {
             ],
             ADAPTERS => vec![("Options", "o"), ("Resource Monitor...", "r")],
             USERS => vec![("Actions", "a")],
+            GPU if self.combined() => {
+                let mut entries = vec![
+                    (
+                        if w < 86 {
+                            "CPU"
+                        } else if self.opt.logical {
+                            "All CPUs"
+                        } else {
+                            "Logical CPUs"
+                        },
+                        "c",
+                    ),
+                    ("Kernel", "k"),
+                ];
+                if !list(&self.s["temperatures"]).is_empty() {
+                    entries.push(("Temps", "h"));
+                }
+                if !list(&self.s["gpus"]).is_empty() {
+                    entries.push(("GPU", "g"));
+                }
+                if !self.shared_gpu() && w >= 86 {
+                    entries.push(("Properties", "enter"));
+                    entries.push(("End Process", "delete"));
+                }
+                entries
+            }
             GPU if self.shared_gpu() => vec![("GPU", "g"), ("Expand", "z")],
             GPU => vec![
                 ("GPU", "g"),
@@ -600,6 +710,8 @@ impl App {
                     "Device totals"
                 }
                 .to_owned()
+            } else if self.combined() && list(&self.s["gpus"]).is_empty() {
+                "Performance + GPU".to_string()
             } else if self.page == PERF {
                 if x >= 23 {
                     "Right-click CPU graph"
@@ -612,6 +724,9 @@ impl App {
             } else {
                 let at = v.pos.map_or("–".into(), |i| (i + 1).to_string());
                 let mut t = format!("{at}/{}", v.rows.len());
+                if self.combined() && x >= 19 {
+                    t = format!("GPU clients  {t}");
+                }
                 if !v.query.is_empty() {
                     t += &format!("  Filter  {}", v.query)
                 } else if !v.marked.is_empty() {
@@ -712,7 +827,11 @@ impl App {
                 fit(
                     &format!(
                         " wintop   {}   {}     Esc Restore   F5 Refresh   q Quit",
-                        TABS[self.page],
+                        if self.combined() {
+                            "Performance + GPU"
+                        } else {
+                            TABS[self.page]
+                        },
                         self.speed()
                     ),
                     w,

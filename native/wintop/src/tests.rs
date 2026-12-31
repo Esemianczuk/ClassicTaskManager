@@ -86,8 +86,14 @@ fn reference_layout() {
         }
         let buffer = render(&mut a, w, h);
         let actual = lines(&buffer);
+        // The legacy tab strip predates the merge control and new hotkeys.
+        // Its replacement is checked separately by tab_order_and_layout_popup.
+        let strip = 2;
         use ratatui::style::{Color, Modifier};
         for (i, (cell, wanted)) in buffer.content.iter().zip(list(&frame["style"])).enumerate() {
+            if i / w as usize == strip {
+                continue;
+            }
             let expected = (
                 Color::Indexed(wanted[0].as_u64().unwrap() as u8),
                 Color::Indexed(wanted[1].as_u64().unwrap() as u8),
@@ -113,6 +119,9 @@ fn reference_layout() {
         assert_eq!(actual.lines().count(), h as usize);
         let mut any = false;
         for (line, (got, want)) in actual.lines().zip(list(&frame["lines"])).enumerate() {
+            if line == strip {
+                continue;
+            }
             let wanted = want.as_str().unwrap();
             // Exclude only the live wall clock.
             let norm = |s: &str| {
@@ -161,9 +170,142 @@ fn cpu_menu_and_double_click() {
     click(&mut a, 30, 8, false);
     assert!(a.compact);
     assert!(screen(&mut a).contains("Restore"));
-    keys(&mut a, &["esc", "7"]);
+    keys(&mut a, &["esc", "5"]);
     click(&mut a, 30, 8, true);
     assert!(screen(&mut a).contains("Select GPU"))
+}
+fn hit_area(a: &mut App, target: Hit) -> Area {
+    render(a, 122, 40);
+    a.hits.iter().find(|(_, hit)| *hit == target).unwrap().0
+}
+fn click_hit(a: &mut App, target: Hit, right: bool) {
+    let pos = hit_area(a, target);
+    click(
+        a,
+        (pos.x + pos.w / 2) as u16,
+        (pos.y + pos.h / 2) as u16,
+        right,
+    );
+}
+
+#[test]
+fn tab_order_and_layout_popup() {
+    let mut a = app(APPS);
+    let order = [APPS, PROC, SVC, PERF, GPU, NET, USERS, DISKS];
+    for (i, page) in order.into_iter().enumerate() {
+        let key = (i + 1).to_string();
+        assert_eq!(tab_index(&key).unwrap(), page);
+        assert_eq!(tab_index(TABS[page]).unwrap(), page);
+        a.key(&key);
+        assert_eq!(a.page, page);
+        a.key("tab");
+        assert_eq!(a.page, order[(i + 1) % 8]);
+        a.key("backtab");
+        assert_eq!(a.page, page);
+    }
+    let header = lines(&render(&mut a, 122, 40))
+        .lines()
+        .nth(2)
+        .unwrap()
+        .split_whitespace()
+        .collect::<String>();
+    assert_eq!(
+        header,
+        "1Applications│2Processes│3Services│4Performance[+]5GPU│6Networking│7Users│8Drives│"
+    );
+    click_hit(&mut a, Hit::Tab(PERF), false);
+    click_hit(&mut a, Hit::Cmd("+"), false);
+    let popup = screen(&mut a);
+    assert!(popup.contains("Stacked") && popup.contains("Side by side"));
+    click_hit(&mut a, Hit::Item(1), false);
+    assert_eq!(a.merge, Some(Merge::SideBySide));
+    let cpu = hit_area(&mut a, Hit::Plot(PERF));
+    let gpu = hit_area(&mut a, Hit::Plot(GPU));
+    assert_eq!(cpu.x + cpu.w, gpu.x);
+    assert_eq!(cpu.y, gpu.y);
+    click_hit(&mut a, Hit::Plot(PERF), true);
+    assert!(screen(&mut a).contains("One Graph Per Logical CPU"));
+    keys(&mut a, &["down", "enter"]);
+    assert!(a.opt.logical);
+    click_hit(&mut a, Hit::Plot(GPU), true);
+    assert!(screen(&mut a).contains("Select GPU"));
+    a.key("esc");
+    click_hit(&mut a, Hit::Cmd("+"), false);
+    keys(&mut a, &["left", "enter"]);
+    assert_eq!(a.merge, Some(Merge::Stacked));
+    let cpu = hit_area(&mut a, Hit::Plot(PERF));
+    let gpu = hit_area(&mut a, Hit::Plot(GPU));
+    assert_eq!(cpu.y + cpu.h, gpu.y);
+    assert_eq!(cpu.x, gpu.x);
+    click_hit(&mut a, Hit::Sort("pid"), false);
+    assert_eq!(a.views[GPU].key, "pid");
+    assert_eq!(a.item().unwrap()["pid"], 102);
+    click_hit(&mut a, Hit::Cmd("-"), false);
+    assert_eq!(a.merge, None);
+    assert_eq!(a.page, PERF);
+    assert!(a.opt.logical);
+    a.key("5");
+    assert_eq!(a.item().unwrap()["pid"], 102);
+}
+
+#[test]
+fn merged_keyboard_navigation_and_resize() {
+    for layout in ["stacked", "side-by-side"] {
+        let mut a = App::new(&Cli::parse_from(["wintop", "--merge", layout, "--logical"]));
+        a.apply(fixture());
+        assert!(a.combined());
+        for ascii in [false, true] {
+            a.ascii = ascii;
+            for (w, h) in [(58, 16), (80, 24), (122, 40), (224, 52)] {
+                let out = lines(&render(&mut a, w, h));
+                assert!(!ascii || out.is_ascii());
+                assert!(out.lines().all(|line| line.width() <= w as usize));
+                let unit = if ascii { "C" } else { "°C" };
+                for t in [32, 60] {
+                    assert_eq!(
+                        out.matches(&format!("{t}{unit}")).count(),
+                        1,
+                        "{w}x{h} {layout}"
+                    );
+                }
+                assert!(out.contains("[-]") && out.contains("5 GPU"));
+                assert!(out.contains("demo"));
+            }
+        }
+        keys(&mut a, &["z", "c", "k"]);
+        assert!(a.compact && a.combined() && !a.opt.logical && a.opt.kernel);
+        keys(&mut a, &["esc", "tab"]);
+        assert_eq!(a.page, NET);
+        a.key("backtab");
+        assert!(a.combined());
+        a.key("backtab");
+        assert_eq!(a.page, SVC);
+        a.key("tab");
+        assert!(a.combined());
+        keys(&mut a, &["5", "-"]);
+        assert_eq!(a.merge, None);
+        assert_eq!(a.page, GPU);
+        keys(&mut a, &["+", "esc"]);
+        assert_eq!(a.merge, None);
+    }
+}
+
+#[test]
+fn combined_handles_missing_and_unified_devices() {
+    let mut a = app(PERF);
+    let mut sample = fixture();
+    sample["gpus"] = json!([]);
+    sample["temperatures"] = json!([]);
+    a.apply(sample.clone());
+    keys(&mut a, &["+", "right", "enter"]);
+    let out = screen(&mut a);
+    assert!(out.contains("No GPU data available.") && out.contains("CPU 22%"));
+    assert!(!out.contains("°C") && !out.contains("demo"));
+    sample["gpus"] = json!([{"name":"Apple GPU", "index":0, "shared_memory":true, "gpu":22, "used":67108864, "processes":{}}]);
+    a.apply(sample);
+    let out = screen(&mut a);
+    assert!(out.contains("Unified 64.0 MB"));
+    assert!(!out.contains("VRAM") && !out.contains("End Process"));
 }
 #[test]
 fn sort_select_and_reuse() {
@@ -219,7 +361,7 @@ fn destructive_confirmations_mask_commands_and_cancel_by_default() {
     a.key("enter");
     assert!(a.popup.is_none());
     assert_eq!(a.running, 0);
-    a.key("7");
+    a.key("5");
     a.key("delete");
     assert!(screen(&mut a).contains("GPU work"));
     a.key("esc");
@@ -356,7 +498,7 @@ fn service_and_session_confirmations_preserve_original_identity() {
     assert_eq!(r["action"], "stop");
     assert_eq!(r["unit"], "test.service");
     assert_eq!(r["pid"], 731);
-    keys(&mut a, &["esc", "6", "f9", "down", "down", "enter"]);
+    keys(&mut a, &["esc", "7", "f9", "down", "down", "enter"]);
     s["users"][0]["leader"] = json!(1280);
     a.apply(s);
     let Mode::Confirm(_, r) = &a.popup.as_ref().unwrap().mode else {

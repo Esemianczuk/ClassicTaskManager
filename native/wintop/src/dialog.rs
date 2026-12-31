@@ -16,6 +16,7 @@ pub enum Cmd {
     Process(V),
     Send(V),
     Logical(bool),
+    Merge(crate::Merge),
 }
 pub enum Topic {
     Help,
@@ -38,6 +39,7 @@ impl Topic {
 }
 pub enum Mode {
     Menu,
+    Merge,
     Edit(bool),
     Check(Option<V>),
     Tree(V),
@@ -105,8 +107,39 @@ impl Dialog {
             cmd,
         )
     }
+    fn draw_layouts(&self, c: &mut Canvas) {
+        let (anchor, y) = self.place.unwrap_or((c.width() / 2, 3));
+        let x = (anchor - 20).clamp(0, c.width() - 42);
+        let menu = Area::new(x, y, 41, 10);
+        c.fill(Area::new(x + 1, y + 1, 41, 10), ' ', Shadow);
+        c.fill(menu, ' ', Face);
+        c.frame(menu, "");
+        c.put(x + 1, y, format!(" {:35}[x]", self.title), Title);
+        c.hit(menu.at(37, 0, 3, 1), Hit::Cmd("esc"));
+        for (i, (label, _)) in self.items.iter().enumerate() {
+            let tile = menu.at(2 + 19 * i as i32, 1, 18, 6);
+            let role = if self.pos == i { Active } else { Bold };
+            c.fill(tile, ' ', role);
+            let panels = if i == 0 {
+                [tile.at(2, 0, 14, 2), tile.at(2, 3, 14, 2)]
+            } else {
+                [tile.at(2, 0, 6, 5), tile.at(9, 0, 7, 5)]
+            };
+            for (rect, title) in panels.into_iter().zip(["CPU", "GPU"]) {
+                c.fill(rect, ' ', Graph);
+                c.put(rect.x + (rect.w - 3) / 2, rect.y + rect.h / 2, title, Graph);
+            }
+            c.put(tile.x, tile.y + 5, format!("{label:^18}"), role);
+            c.hit(tile, Hit::Item(i));
+        }
+        c.put(x + 3, y + 8, "←→ Layout   Enter Apply   Esc Back", Blue);
+    }
     pub fn draw(&mut self, c: &mut Canvas) {
         c.hits.clear();
+        if matches!(self.mode, Mode::Merge) {
+            self.draw_layouts(c);
+            return;
+        }
         let mut w = (c.width() - 4).min(104);
         let mut h = c.height() - 4;
         let mut cols = 1;
@@ -386,6 +419,7 @@ impl App {
             return;
         }
         match (&d.mode, k) {
+            (Mode::Merge, "left" | "right" | "up" | "down" | "tab" | "backtab") => d.pos ^= 1,
             (Mode::Confirm(..), "y" | "n") => {
                 d.pos = usize::from(k == "y");
                 self.accept()
@@ -457,7 +491,7 @@ impl App {
     fn accept(&mut self) {
         let mut d = self.popup.take().unwrap();
         match d.mode {
-            Mode::Menu | Mode::Tree(_) => {
+            Mode::Menu | Mode::Merge | Mode::Tree(_) => {
                 if d.pos < d.items.len() {
                     self.dispatch(d.items.swap_remove(d.pos).1)
                 }

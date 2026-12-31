@@ -14,7 +14,7 @@ pub enum Hit {
     Tab(usize),
     Row(usize),
     Sort(&'static str),
-    Plot,
+    Plot(usize),
     Item(usize),
     Section(usize),
     Confirm(bool),

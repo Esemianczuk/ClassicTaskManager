@@ -54,7 +54,7 @@ fn device(row: &V, disk: bool) -> String {
         format!("adapter{}", name(row))
     }
 }
-fn highlight(rows: &[V]) -> Vec<(&'static str, f64)> {
+fn highlight(rows: &[V], gpu_shown: bool) -> Vec<(&'static str, f64)> {
     let mut selected = vec![];
     for (kind, label) in [
         ("cpu", "CPU"),
@@ -65,6 +65,9 @@ fn highlight(rows: &[V]) -> Vec<(&'static str, f64)> {
         ("board", "Board"),
         ("other", "Sensor"),
     ] {
+        if gpu_shown && kind == "gpu" {
+            continue;
+        }
         let rank = |r: &V| {
             let s = name(r).to_lowercase();
             kind == "cpu"
@@ -88,6 +91,18 @@ fn highlight(rows: &[V]) -> Vec<(&'static str, f64)> {
         }
     }
     selected
+}
+// Leave a single header above a pair of graphs. At the smallest supported
+// terminal height the two histories still have room for a one-cell trace.
+fn paired_graphs(a: Area) -> (Area, Area) {
+    let h = a.h - 1;
+    if a.w < 56 || h >= 7 {
+        let top = (h * 3 / 5).min(h - 3);
+        (a.at(0, 1, a.w, top), a.at(0, 1 + top, a.w, h - top))
+    } else {
+        let left = a.w / 2;
+        (a.at(0, 1, left, h), a.at(left, 1, a.w - left, h))
+    }
 }
 fn heading(c: &mut Canvas, a: Area, label: &str, suffix: &str, temps: &[f64]) {
     let mut room = a.w - 2;
@@ -358,7 +373,7 @@ impl Plots {
         }
         self.history = next;
     }
-    pub fn performance(&self, c: &mut Canvas, a: Area, s: &V, opt: &Options) {
+    pub fn performance(&self, c: &mut Canvas, a: Area, s: &V, opt: &Options, combined: bool) {
         let Some(cpu) = self.history.get("cpu") else {
             return;
         };
@@ -388,13 +403,59 @@ impl Plots {
             speeds = format!("{count} CPUs   Reported {mean}");
         }
         let model = s["cpu_model"].as_str().unwrap_or("Processor");
-        let highs = highlight(list(&s["temperatures"]));
+        let mut highs = highlight(
+            list(&s["temperatures"]),
+            combined && s["gpus"][opt.device]["temp"].is_number(),
+        );
+        if combined && a.w < 70 {
+            highs.truncate(1);
+        }
         let values: Vec<_> = highs.iter().map(|r| r.1).collect();
         let temps = highs
             .iter()
             .map(|(label, n)| format!("{label} {n:.0}{}", if c.ascii { "C" } else { "°C" }))
             .collect::<Vec<_>>()
             .join("   ");
+        let overlay = opt.kernel.then_some((1, Red));
+        if combined && (a.h < 10 || a.w < 56) {
+            heading(c, a, model, &temps, &values);
+            let (load, memory) = paired_graphs(a);
+            let fits = count <= ((load.w - 2) * (load.h - 2)) as usize;
+            let mut title = if logical && !fits {
+                format!("CPU total {}", pct(usage))
+            } else {
+                format!("CPU {}", pct(usage))
+            };
+            if !clocks_missing(s) {
+                let clock = if nominal {
+                    format!("Reported {mean}")
+                } else {
+                    mean
+                };
+                if title.len() + clock.len() + 7 <= load.w as usize {
+                    title += &format!("  {clock}");
+                }
+            }
+            let threads = format!("  {count} CPUs");
+            if logical && fits && title.len() + threads.len() + 5 <= load.w as usize {
+                title += &threads;
+            }
+            let grid = c.frame(load, &title);
+            if logical && fits {
+                self.cores(c, grid, s, overlay, !nominal)
+            } else {
+                plot(c, grid, cpu, 0, 100., Graph, overlay)
+            }
+            let ram_title = format!("RAM {}  {used} / {total}", pct(ram));
+            let ram_title = if ram_title.len() + 5 <= memory.w as usize {
+                ram_title
+            } else {
+                format!("RAM {}  {used}", pct(ram))
+            };
+            let grid = c.frame(memory, &ram_title);
+            plot(c, grid, &self.history["ram"], 0, 100., Graph, None);
+            return;
+        }
         let below =
             !temps.is_empty() && model.width() + speeds.width() + temps.width() + 8 > a.w as usize;
         let right = if below {
@@ -414,6 +475,9 @@ impl Plots {
         if logical && count >= 48 && (28..33).contains(&a.h) {
             stats = 5
         }
+        if combined && a.w < 70 {
+            stats = stats.min(2);
+        }
         let available = a.h - stats - 1;
         let mut ch =
             (available as f64 * if logical { 0.66 } else { 0.54 }).round_ties_even() as i32;
@@ -426,7 +490,7 @@ impl Plots {
             }
         }
         let mh = available - ch;
-        let mw = if a.w >= 72 { 14 } else { 12 };
+        let mw = if combined || a.w >= 72 { 14 } else { 12 };
         meter(
             c,
             a.at(0, 1, mw, ch),
@@ -453,7 +517,6 @@ impl Plots {
             title += &format!("  Kernel {}", pct(kernel))
         }
         let grid = c.frame(a.at(mw, 1, a.w - mw, ch), &title);
-        let overlay = opt.kernel.then_some((1, Red));
         if logical {
             self.cores(c, grid, s, overlay, !nominal)
         } else {
@@ -530,7 +593,7 @@ impl Plots {
             plot(c, tile, hist, 0, 100., Graph, overlay)
         }
     }
-    pub fn graphics(&self, c: &mut Canvas, a: Area, s: &V, idx: usize) {
+    pub fn graphics(&self, c: &mut Canvas, a: Area, s: &V, idx: usize, combined: bool) {
         let d = &s["gpus"][idx];
         let Some(h) = self.history.get(&card(d)) else {
             let inner = c.frame(a, "GPU");
@@ -547,7 +610,70 @@ impl Plots {
             return;
         };
         let [usage, _, enc, dec, mc] = *h.back().unwrap();
-        let heading = format!("GPU {}   {}", text(&d["index"]), name(d));
+        let mut model = name(d);
+        if combined && a.w < 48 {
+            // Preserve the model number at the end of a long adapter name.
+            while model.width() + 17 > a.w as usize {
+                let Some((_, end)) = model.split_once(' ') else {
+                    break;
+                };
+                model = end;
+            }
+        }
+        let heading = format!("GPU {}   {}", text(&d["index"]), model);
+        if combined && (a.w < 56 || a.h < 7) {
+            let unified = d["shared_memory"] == true;
+            let power = d["watts"]
+                .as_f64()
+                .map(|n| f(n, 0, " W"))
+                .unwrap_or_default();
+            let suffix = if heading.width() + power.len() + 11 > a.w as usize {
+                ""
+            } else {
+                &power
+            };
+            device_heading(c, a, d, &heading, suffix);
+            let (load, mem) = paired_graphs(a);
+            let has_memory = !unified || d["used"].is_number();
+            let full = a.at(0, 1, a.w, a.h - 1);
+            if usage.is_finite() || !unified {
+                let grid = c.frame(
+                    if has_memory { load } else { full },
+                    &format!("GPU {}", pct(usage)),
+                );
+                plot(
+                    c,
+                    grid,
+                    h,
+                    0,
+                    100.,
+                    Graph,
+                    (!unified).then_some((4, Yellow)),
+                );
+            }
+            if has_memory {
+                let tile = if unified && !usage.is_finite() {
+                    full
+                } else {
+                    mem
+                };
+                let (label, limit) = if unified {
+                    let limit = scale(h, tile.w, 1);
+                    (
+                        format!("Unified {}  Scale {}", memory(&d["used"]), size(limit)),
+                        limit,
+                    )
+                } else {
+                    (
+                        format!("VRAM {} / {}", memory(&d["used"]), memory(&d["total"])),
+                        100.,
+                    )
+                };
+                let grid = c.frame(tile, &label);
+                plot(c, grid, h, 1, limit, Graph, None);
+            }
+            return;
+        }
         if d["shared_memory"] == true {
             // Apple reports actual unified memory used, without a dedicated
             // VRAM capacity. Plot byte counts, with an explicit vertical scale.
@@ -593,12 +719,18 @@ impl Plots {
             }
             return;
         }
-        let sensors = format!(
+        let mut sensors = format!(
             "Fan {}   {} / {} W",
             pct(num(&d["fan"])),
             f(num(&d["watts"]), 0, ""),
             f(num(&d["limit"]), 0, "")
         );
+        if combined && heading.width() + sensors.len() + 11 > a.w as usize {
+            sensors = d["watts"]
+                .as_f64()
+                .map(|n| f(n, 0, " W"))
+                .unwrap_or_default();
+        }
         device_heading(c, a, d, &heading, &sensors);
         let vram = format!("{} / {}", size(num(&d["used"])), size(num(&d["total"])));
         let large = a.h >= 11;

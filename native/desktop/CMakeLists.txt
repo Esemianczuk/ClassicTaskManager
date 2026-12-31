@@ -6,7 +6,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 find_package(Qt6 6.2 REQUIRED COMPONENTS Widgets Network Concurrent)
 set(CTM_CORE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../target/release" CACHE PATH "Directory containing the Rust core library")
 option(CTM_DESKTOP_TESTS "Build private Qt interaction tests" OFF)
-add_library(ctm_views STATIC classic.cpp tables.cpp plots.cpp manager.cpp actions.cpp panels.cpp)
+add_library(ctm_views STATIC classic.cpp tables.cpp plots.cpp combined.cpp manager.cpp actions.cpp panels.cpp)
 target_include_directories(ctm_views PUBLIC ../core/include)
 target_link_directories(ctm_views PUBLIC "${CTM_CORE_DIR}")
 target_link_libraries(ctm_views PUBLIC Qt6::Widgets Qt6::Network Qt6::Concurrent)
@@ -35,8 +35,8 @@ if(APPLE)
     set_target_properties(taskmgr PROPERTIES
         MACOSX_BUNDLE_BUNDLE_NAME "Classic Task Manager"
         MACOSX_BUNDLE_GUI_IDENTIFIER "com.github.Esemianczuk.ClassicTaskManager"
-        MACOSX_BUNDLE_BUNDLE_VERSION "0.1.0"
-        MACOSX_BUNDLE_SHORT_VERSION_STRING "0.1.0"
+        MACOSX_BUNDLE_BUNDLE_VERSION "0.2.0"
+        MACOSX_BUNDLE_SHORT_VERSION_STRING "0.2.0"
         MACOSX_BUNDLE_ICON_FILE "taskmgr.icns")
     add_executable(ctm_icons mac_icon.cpp)
     target_link_libraries(ctm_icons PRIVATE ctm_views)

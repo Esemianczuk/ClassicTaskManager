@@ -153,6 +153,7 @@ Performance::Performance(Manager* m) {
     processor = new QWidget;
     auto* bar = horizontal(processor);
     model = shrinking();
+    model->installEventFilter(this);
     speed = label();
     bar->addWidget(model, 1);
     bar->addWidget(speed);
@@ -160,11 +161,14 @@ Performance::Performance(Manager* m) {
     thermal = new QWidget;
     auto* strip = horizontal(thermal);
     temps = shrinking(true);
+    temps->installEventFilter(this);
     strip->addWidget(temps, 1);
     strip->addWidget(button("&Temperatures...", [m] { m->temperatures(); }));
     v->addWidget(thermal);
     thermal->hide();
-    auto* plots = new QGridLayout;
+    charts = new QWidget;
+    auto* plots = new QGridLayout(charts);
+    plots->setContentsMargins(0, 0, 0, 0);
     plots->setVerticalSpacing(4);
     plots->setHorizontalSpacing(10);
     cpu = new Meter;
@@ -186,7 +190,7 @@ Performance::Performance(Manager* m) {
     plots->setColumnStretch(1, 1);
     plots->setRowStretch(0, 5);
     plots->setRowStretch(1, 4);
-    v->addLayout(plots, 1);
+    v->addWidget(charts, 1);
     details = new QWidget;
     auto* cols = horizontal(details, 0, 10);
     auto* left = column(nullptr, 0, 5);
@@ -207,12 +211,34 @@ Performance::Performance(Manager* m) {
         cols->addLayout(c, 1);
     v->addWidget(details);
 }
+void Performance::present() {
+    auto* v = static_cast<QVBoxLayout*>(layout());
+    v->addWidget(processor);
+    v->addWidget(thermal);
+    v->addWidget(charts, 1);
+    v->addWidget(details);
+    charts->show();
+    refreshTemps(false);
+}
+void Performance::arrange(bool merged, bool columns) {
+    joined = merged;
+    side = columns;
+    cpuBox->setTitle(side ? "CPU History" : "CPU Usage History");
+    memoryBox->setTitle(side ? "Memory History" : "Physical Memory Usage History");
+    for (auto* m : {cpu, memory})
+        m->setMinimumHeight(joined ? 44 : 62);
+    for (auto* g : {all, memHistory})
+        g->setMinimumHeight(joined ? 25 : 39);
+    for (auto* g : cores)
+        g->setMinimumSize(joined ? QSize(8, 8) : QSize(15, 15));
+    rebuild();
+}
 void Performance::compact(bool small) {
     processor->setVisible(!small);
     details->setVisible(!small);
     thermal->setVisible(!small && !sensors.isEmpty());
-    cpuBox->setTitle(small ? "CPU History" : "CPU Usage History");
-    memoryBox->setTitle(small ? "Memory History" : "Physical Memory Usage History");
+    cpuBox->setTitle((small || side) ? "CPU History" : "CPU Usage History");
+    memoryBox->setTitle((small || side) ? "Memory History" : "Physical Memory Usage History");
 }
 void Performance::toggle(bool perCore, bool showKernel) {
     logical = perCore;
@@ -236,7 +262,7 @@ void Performance::rebuild() {
         all->show();
         return;
     }
-    int n = cores.size(), cols = std::ceil(std::sqrt(n * 2));
+    int n = cores.size(), cols = std::ceil(std::sqrt(n * (side ? 1 : 2)));
     for (int i = cols; i < cols + 6; i++)
         if (n % i == 0) {
             cols = i;
@@ -248,7 +274,8 @@ void Performance::rebuild() {
     }
 }
 void Performance::sample(const Row& s, bool small) {
-    Array values = s["cpu"].toArray(), numbers = s["cpu_ids"].toArray(), clocks = s["ghz"].toArray();
+    Array values = s["cpu"].toArray(), numbers = s["cpu_ids"].toArray(),
+          clocks = s["ghz"].toArray();
     if (numbers != ids) {
         ids = numbers;
         for (auto* g : cores)
@@ -258,7 +285,7 @@ void Performance::sample(const Row& s, bool small) {
             auto* g = new Graph;
             g->setParent(grid->parentWidget());
             g->hide();
-            g->setMinimumSize(15, 15);
+            g->setMinimumSize(joined ? QSize(8, 8) : QSize(15, 15));
             g->channels = kernel ? 2 : 1;
             cores.append(g);
         }
@@ -290,9 +317,10 @@ void Performance::sample(const Row& s, bool small) {
             cpu->set(v, pct(v), kernel ? k : NAN);
         g->setToolTip(tip);
     }
-    model->setText(str(s["cpu_model"]));
-    model->setToolTip(model->text());
-    cpu->setToolTip(model->text());
+    model->setToolTip(str(s["cpu_model"]));
+    model->setText(
+        model->fontMetrics().elidedText(model->toolTip(), Qt::ElideRight, model->width()));
+    cpu->setToolTip(model->toolTip());
 #if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
     // OS-reported frequency can be a fixed hardware value shared by all cores.
     speed->setText(S::number(ids.size()) + " logical CPUs" +
@@ -304,7 +332,7 @@ void Performance::sample(const Row& s, bool small) {
                           : S()));
 #endif
     QStringList tips;
-    QHash<S, Row> best;
+    bestTemps.clear();
     QSet<S> active;
     for (const auto& r : rows(s["temperatures"])) {
         S id = str(r["id"]), name = str(r["name"]), kind = str(r["kind"]);
@@ -319,17 +347,12 @@ void Performance::sample(const Row& s, bool small) {
                                                     QRegularExpression::CaseInsensitiveOption);
             return num(r["celsius"]) + (str(r["name"]).contains(package) ? 500 : 0);
         };
-        if (!best.contains(kind) || rank(r) > rank(best[kind]))
-            best[kind] = r;
+        if (!bestTemps.contains(kind) || rank(r) > rank(bestTemps[kind]))
+            bestTemps[kind] = r;
     }
     sensors.removeIf([&](auto it) { return !active.contains(it.key()); });
-    QStringList labels;
-    for (S kind : {"cpu", "gpu", "memory", "drive", "network", "board", "other"})
-        if (best.contains(kind) && labels.size() < 2) {
-            Row r = best[kind];
-            labels << str(r["name"]).toHtmlEscaped() + "&nbsp; " + temperature(num(r["celsius"]));
-        }
-    temps->setText(labels.join(" &nbsp; &nbsp; "));
+    if (!joined)
+        refreshTemps(false);
     thermal->setToolTip("<qt>" + tips.join("<br>") + "</qt>");
     thermal->setVisible(!small && !tips.isEmpty());
     auto mem = s["mem"].toObject();
@@ -338,7 +361,8 @@ void Performance::sample(const Row& s, bool small) {
     memory->setToolTip(sizeText(used) + " / " + sizeText(total));
     memHistory->add(p);
     auto processes = rows(s["processes"]);
-    totals->set({format(s["handles"]), unit(sum(processes, "threads")), S::number(processes.size())});
+    totals->set(
+        {format(s["handles"]), unit(sum(processes, "threads")), S::number(processes.size())});
     auto mb = [&](QStringList keys) {
         QStringList out;
         for (auto k : keys)
@@ -353,9 +377,42 @@ void Performance::sample(const Row& s, bool small) {
     slab->set(mb({"Slab", "SReclaimable", "SUnreclaim"}));
     qint64 seconds = qint64(s["uptime"].toDouble());
     auto disks = rows(s["disks"]);
-    system->set(
-        {S::number(seconds / 86400) + ":" + format(seconds % 86400, "cpu_time").rightJustified(8, '0'),
-         S::number(ids.size()), rate(sum(disks, "read_rate")), rate(sum(disks, "write_rate"))});
+    system->set({S::number(seconds / 86400) + ":" +
+                     format(seconds % 86400, "cpu_time").rightJustified(8, '0'),
+                 S::number(ids.size()), rate(sum(disks, "read_rate")),
+                 rate(sum(disks, "write_rate"))});
+}
+bool Performance::eventFilter(QObject* obj, QEvent* e) {
+    if (e->type() == QEvent::Resize) {
+        if (obj == model)
+            model->setText(
+                model->fontMetrics().elidedText(model->toolTip(), Qt::ElideRight, model->width()));
+        else if (obj == temps)
+            refreshTemps(omitGpu);
+    }
+    return QWidget::eventFilter(obj, e);
+}
+void Performance::refreshTemps(bool skipGpu) {
+    omitGpu = skipGpu;
+    QStringList labels;
+    int space = temps->width();
+    for (S kind : {"cpu", "gpu", "memory", "drive", "network", "board", "other"}) {
+        // Keep every channel in the history dialog, including the selected GPU.
+        if (!bestTemps.contains(kind) || (skipGpu && kind == "gpu"))
+            continue;
+        const Row& r = bestTemps[kind];
+        const S reading = unit(num(r["celsius"]), " °C");
+        auto name = str(r["name"]);
+        int available = space - temps->fontMetrics().horizontalAdvance(reading) - 18;
+        if (available < 26)
+            break;
+        name = temps->fontMetrics().elidedText(name, Qt::ElideRight, available);
+        labels << name.toHtmlEscaped() + "&nbsp; " + temperature(num(r["celsius"]));
+        space = available - temps->fontMetrics().horizontalAdvance(name) - 16;
+        if (labels.size() == 2)
+            break;
+    }
+    temps->setText(labels.join(" &nbsp; &nbsp; "));
 }
 Networking::Networking(Manager* m) {
     auto* v = column(this, 5, 0);
@@ -378,7 +435,8 @@ Networking::Networking(Manager* m) {
     };
     appBox = new QGroupBox("TCP Activity");
     setup(appBox, appChart, appCaption);
-    appChart->setToolTip("Live TCP rates use two readings per socket. UDP reports socket counts only.");
+    appChart->setToolTip(
+        "Live TCP rates use two readings per socket. UDP reports socket counts only.");
     first->addWidget(appBox, 4);
     auto* controls = horizontal();
     search = field("Application, user or PID");
@@ -481,10 +539,12 @@ void Networking::filterAdapters() {
     adapters->fill(data);
     if (adapters->item().isEmpty() && !data.isEmpty()) {
         auto score = [](const Row& r) {
-            return (r["status"] == "Connected" ? 1e15 : 0) + r["tx"].toDouble() + r["rx"].toDouble();
+            return (r["status"] == "Connected" ? 1e15 : 0) + r["tx"].toDouble() +
+                   r["rx"].toDouble();
         };
-        auto best = std::max_element(data.begin(), data.end(),
-                                     [&](const Row& a, const Row& b) { return score(a) < score(b); });
+        auto best = std::max_element(data.begin(), data.end(), [&](const Row& a, const Row& b) {
+            return score(a) < score(b);
+        });
         adapters->pick("name", best->value("name"));
     }
 }
@@ -497,7 +557,8 @@ void Networking::redraw(bool adapter) {
         appBox->setTitle("TCP Activity   " +
                          (r.isEmpty() ? S("All Applications") : escape(name.left(48))));
     } else
-        adapterBox->setTitle(r.isEmpty() ? "Network Utilization" : escape(name + "   " + str(r["ip"])));
+        adapterBox->setTitle(r.isEmpty() ? "Network Utilization"
+                                         : escape(name + "   " + str(r["ip"])));
     auto series = plots.value(adapter ? "adapter/" + name : networkKey(local->isChecked(), r));
     double top = series.peak(), power = std::pow(10, std::floor(std::log10(top))),
            scale = std::ceil(top / power) * power;
@@ -505,23 +566,28 @@ void Networking::redraw(bool adapter) {
     auto point = series.points.empty() ? Point{NAN, NAN, NAN} : series.points.back();
     (adapter ? adapterCaption : appCaption)
         ->setText("Scale   " + rate(scale) + "     Total (green)   " + rate(point[0]) +
-                  "     Sent (red)   " + rate(point[1]) + "     Received (yellow)   " + rate(point[2]));
+                  "     Sent (red)   " + rate(point[1]) + "     Received (yellow)   " +
+                  rate(point[2]));
 }
 Graphics::Graphics(Manager* m) {
     auto* layout = column(this, 8, 5);
-    auto* top = horizontal();
+    header = new QWidget;
+    auto* top = horizontal(header);
     device = new QComboBox;
     device->setMinimumWidth(260);
     info = shrinking(true);
+    info->installEventFilter(this);
     info->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
     top->addWidget(device);
     top->addWidget(info, 1);
-    layout->addLayout(top);
+    layout->addWidget(header);
     error = label();
     error->setWordWrap(true);
     error->hide();
     layout->addWidget(error);
-    grid = new QGridLayout;
+    charts = new QWidget;
+    grid = new QGridLayout(charts);
+    grid->setContentsMargins(0, 0, 0, 0);
     grid->setHorizontalSpacing(7);
     grid->setVerticalSpacing(3);
     meter = new Meter;
@@ -538,12 +604,15 @@ Graphics::Graphics(Manager* m) {
     graphs[0]->setToolTip("GPU utilization in green, memory controller activity in yellow.");
     grid->setColumnStretch(1, 1);
     grid->setColumnStretch(2, 1);
-    layout->addLayout(grid, 5);
+    layout->addWidget(charts, 5);
+    clients = new QWidget;
+    layout->addWidget(clients, 6);
+    auto* lower = column(clients, 0, 5);
     summary = shrinking();
     summary->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    layout->addWidget(summary);
+    lower->addWidget(summary);
     table = new Table("GPU", G_COLUMNS, {"pid", "start"}, "vram", true);
-    layout->addWidget(table, 6);
+    lower->addWidget(table, 1);
     commandStrip = new QWidget;
     auto* bottom = horizontal(commandStrip);
     auto* go = button("&Go To Process", [this, m] { m->go(table->item()); });
@@ -553,7 +622,7 @@ Graphics::Graphics(Manager* m) {
     auto* kill = button("&End Process", [this, m] { m->act(table->item(), "kill"); });
     bottom->addWidget(tree);
     bottom->addWidget(kill);
-    layout->addWidget(commandStrip);
+    lower->addWidget(commandStrip);
     table->changed = [this, go, tree, kill] {
         auto r = table->item();
         go->setEnabled(!missing(r["start"]));
@@ -563,6 +632,37 @@ Graphics::Graphics(Manager* m) {
     table->changed();
     connect(table, &QTableView::doubleClicked, this, [this, m] { m->properties(table->item()); });
     connect(device, &QComboBox::currentIndexChanged, this, &Graphics::redraw);
+}
+void Graphics::present() {
+    auto* v = static_cast<QVBoxLayout*>(layout());
+    v->addWidget(header);
+    v->addWidget(error);
+    v->addWidget(charts, 5);
+    v->addWidget(clients, 6);
+    clients->show();
+    arrange(false, false);
+}
+bool Graphics::showsTemperature() const {
+    int i = device->currentIndex();
+    return i >= 0 && i < gpus.size() && std::isfinite(num(gpus[i]["temp"]));
+}
+void Graphics::arrange(bool merged, bool columns) {
+    joined = merged;
+    side = columns;
+    // A narrow pane gets two full-width histories above the video engines.
+    meter->setMinimumHeight(joined ? 44 : 62);
+    grid->removeWidget(meterFrame);
+    grid->addWidget(meterFrame, 0, 0, side ? 3 : 2, 1);
+    grid->setColumnMinimumWidth(0, joined ? 91 : 0);
+    for (int k = 0; k < 4; k++) {
+        graphs[k]->setMinimumHeight(joined ? 25 : 39);
+        grid->removeWidget(boxes[k]);
+        if (side && k < 2)
+            grid->addWidget(boxes[k], k, 1, 1, 2);
+        else
+            grid->addWidget(boxes[k], side ? 2 : k / 2, 1 + k % 2);
+    }
+    redraw();
 }
 static S gpuKey(const Row& d) {
     return d["uuid"].toString().isEmpty() ? "device-" + str(d["index"]) : d["uuid"].toString();
@@ -606,10 +706,38 @@ void Graphics::sample(const Row& s, const Index& map) {
         device->setCurrentIndex(std::max(0, device->findData(current)));
     redraw();
 }
+bool Graphics::eventFilter(QObject* obj, QEvent* event) {
+    if (obj == info && event->type() == QEvent::Resize)
+        badges();
+    return QWidget::eventFilter(obj, event);
+}
+void Graphics::badges() {
+    const int i = device->currentIndex();
+    if (i < 0 || i >= gpus.size())
+        return;
+    const auto& d = gpus.at(i);
+    QStringList badges;
+    if (joined && d["core_clock"].isDouble() && info->width() >= 395 && clients->isHidden())
+        badges << "Core  " + unit(num(d["core_clock"]), " MHz");
+    S t = temperature(num(d["temp"]));
+    if (!t.isEmpty())
+        badges << t;
+    if (d["fan"].isDouble())
+        badges << "Fan  " + pct(num(d["fan"]));
+    if (d["watts"].isDouble()) {
+        auto power = "Power  " + unit(num(d["watts"]), " W");
+        if (d["limit"].isDouble())
+            power += " / " + unit(num(d["limit"]), " W");
+        badges << power;
+    }
+    info->setText(badges.join(" &nbsp; &nbsp; "));
+}
 void Graphics::redraw() {
     int i = device->currentIndex();
     device->setVisible(i >= 0 && i < gpus.size());
     if (i < 0 || i >= gpus.size()) {
+        header->hide();
+        charts->hide();
         table->hide();
         commandStrip->hide();
         meterFrame->hide();
@@ -621,8 +749,11 @@ void Graphics::redraw() {
             graphs[k]->showTrack({}, phase);
             boxes[k]->hide();
         }
+        if (changed)
+            changed();
         return;
     }
+    header->show();
     const Row& d = gpus.at(i);
     S id = gpuKey(d);
     if (id != current) {
@@ -640,40 +771,49 @@ void Graphics::redraw() {
     graphs[0]->setToolTip(d["memory"].isDouble()
                               ? "GPU utilization in green, memory controller activity in yellow."
                               : "GPU utilization");
-    QStringList names = {"GPU Usage History", shared ? "Unified Memory" : "Video Memory", "Video Encode",
-                         "Video Decode"};
+    QStringList names = {"GPU Usage History", shared ? "Unified Memory" : "Video Memory",
+                         "Video Encode", "Video Decode"};
     for (int k = 0; k < 4; k++) {
         const double currentValue = h[k].points.back()[0];
         boxes[k]->setVisible(std::isfinite(currentValue));
         if (!std::isfinite(currentValue))
             continue;
-        const double scale = k == 1 && absolute ? std::pow(2, std::ceil(std::log2(h[k].peak()))) : 100.0;
+        const double scale =
+            k == 1 && absolute ? std::pow(2, std::ceil(std::log2(h[k].peak()))) : 100.0;
         graphs[k]->showTrack(h[k], phase, scale);
         S value = pct(currentValue);
         if (k == 1)
             value = sizeText(num(d["used"])) +
                     (absolute ? "   Scale  " + sizeText(scale) : " / " + sizeText(num(d["total"])));
-        boxes[k]->setTitle(names[k] + "   " + value);
+        const S full = names[k] + "   " + value;
+        if (joined) {
+            if (k == 0)
+                names[k] = side ? "GPU History" : "GPU Usage History";
+            else if (k >= 2)
+                names[k] = (k == 2 ? S("Encode") : S("Decode")) + "  " + value;
+            else
+                names[k] = (shared ? S("Unified") : S("VRAM")) + "  " +
+                           (absolute ? sizeText(num(d["used"])) : value);
+        }
+        boxes[k]->setTitle(joined ? names[k] : full);
+        boxes[k]->setToolTip(full);
     }
+    bool hasCharts = false;
+    for (auto* box : boxes)
+        hasCharts |= !box->isHidden();
+    charts->setVisible(hasCharts);
+    grid->setColumnMinimumWidth(0, joined && !meterFrame->isHidden() ? 91 : 0);
     for (int col = 0; col < 2; col++)
-        grid->setColumnStretch(col + 1, !boxes[col]->isHidden() || !boxes[col + 2]->isHidden() ? 1 : 0);
+        grid->setColumnStretch(col + 1,
+                               !boxes[col]->isHidden() || !boxes[col + 2]->isHidden() ? 1 : 0);
     meter->set(num(d["gpu"]), pct(num(d["gpu"])));
-    QStringList badges, details, pci;
-    S t = temperature(num(d["temp"]));
-    if (!t.isEmpty())
-        badges << t;
-    if (d["fan"].isDouble())
-        badges << "Fan  " + pct(num(d["fan"]));
-    if (d["watts"].isDouble()) {
-        auto power = "Power  " + unit(num(d["watts"]), " W");
-        if (d["limit"].isDouble())
-            power += " / " + unit(num(d["limit"]), " W");
-        badges << power;
-    }
+    badges();
+    QStringList details, pci;
     if (d["core_clock"].isDouble())
         details << "Core  " + unit(num(d["core_clock"]), " MHz");
     if (d["mem_clock"].isDouble())
         details << "Memory  " + unit(num(d["mem_clock"]), " MHz");
+
     if (d["memory"].isDouble())
         details << "Memory I/O  " + pct(num(d["memory"]));
     if (d["pstate"].isDouble())
@@ -686,9 +826,11 @@ void Graphics::redraw() {
         pci << "PCIe Gen " + str(d["pcie_gen"]) + " x" + str(d["pcie_width"]);
     if (!str(d["uuid"]).isEmpty())
         pci << str(d["uuid"]);
-    info->setText(badges.join(" &nbsp; &nbsp; "));
+
     summary->setText(details.join("      "));
     summary->setVisible(!details.isEmpty());
+    info->setToolTip(summary->text());
+    summary->setToolTip(summary->text());
     device->setToolTip(pci.join("\n"));
     Rows output;
     for (auto it = clients.begin(); it != clients.end(); ++it) {
@@ -704,6 +846,8 @@ void Graphics::redraw() {
         output << r;
     }
     table->fill(output);
+    if (changed)
+        changed();
 }
 Drives::Drives() {
     auto* v = column(this, 9, 6);
@@ -744,9 +888,9 @@ Drives::Drives() {
     legend->addWidget(scale);
     t->addLayout(legend);
     middle->addWidget(transfer, 5);
-    stats =
-        new Stats("Disk Activity", {"I/O operations/sec", "Read latency", "Write latency",
-                                    "Avg. queue depth", "In progress", "Total read", "Total written"});
+    stats = new Stats("Disk Activity",
+                      {"I/O operations/sec", "Read latency", "Write latency", "Avg. queue depth",
+                       "In progress", "Total read", "Total written"});
     middle->addWidget(stats, 2);
     v->addLayout(middle, 5);
     auto columns = D_COLUMNS;
@@ -795,7 +939,8 @@ void Drives::sample(const Row& s) {
             continue;
         active.insert(id);
         if (!activity.contains(id)) {
-            Activity a{new QGroupBox(escape(id) + "   Active Time"), new Graph, new Meter, new QLabel};
+            Activity a{new QGroupBox(escape(id) + "   Active Time"), new Graph, new Meter,
+                       new QLabel};
             auto* h = horizontal(a.box, 0, 5);
             h->setContentsMargins(8, 6, 8, 7);
             auto* stack = column(nullptr, 0, 1);
@@ -839,7 +984,8 @@ void Drives::sample(const Row& s) {
     table->fill(disks);
     if (!disks.isEmpty() && table->item().isEmpty())
         table->selectRow(0);
-    count->setText(S::number(disks.size()) + (disks.size() == 1 ? " physical disk" : " physical disks"));
+    count->setText(S::number(disks.size()) +
+                   (disks.size() == 1 ? " physical disk" : " physical disks"));
     readSum->setText("Total read   " + rate(sum(disks, "read_rate")));
     writeSum->setText("Total write   " + rate(sum(disks, "write_rate")));
     pressure->setVisible(s["io_pressure"].isDouble());
@@ -860,7 +1006,8 @@ void Drives::redraw() {
         }
     }
     auto h = history.value(id);
-    double limit = std::pow(2, std::ceil(std::log2(h.peak(std::clamp(graph->width() / 4, 28, 110)))));
+    double limit =
+        std::pow(2, std::ceil(std::log2(h.peak(std::clamp(graph->width() / 4, 28, 110)))));
     graph->showTrack(h, phase, limit);
     transfer->setTitle("Disk Transfer Rate History    " + escape(id));
     stats->setTitle("Disk Activity    " + escape(id));
@@ -869,6 +1016,7 @@ void Drives::redraw() {
     scale->setText("Scale   " + (id.isEmpty() ? S("—") : rate(limit)));
     stats->set({unit(num(r["iops"])), unit(num(r["read_ms"]), " ms", 2),
                 unit(num(r["write_ms"]), " ms", 2), unit(num(r["queue"]), "", 2),
-                format(r["inflight"], "number"), format(r["read"], "size"), format(r["write"], "size")});
+                format(r["inflight"], "number"), format(r["read"], "size"),
+                format(r["write"], "size")});
 }
 } // namespace ctm

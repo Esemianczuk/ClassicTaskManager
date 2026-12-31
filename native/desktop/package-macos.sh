@@ -45,10 +45,12 @@ plutil -replace CFBundleDisplayName -string "Classic Task Manager" "$contents/In
 cp "$core/$dylib" "$frameworks/$dylib"
 old=$(otool -L "$exe" | sed -n 's/^[[:space:]]*\(.*libctm_core\.dylib\) (compatibility version.*$/\1/p')
 [[ -n "$old" ]]
-install_name_tool -id "@rpath/$dylib" "$frameworks/$dylib"
-strip -S -x "$frameworks/$dylib"
 install_name_tool -change "$old" "@rpath/$dylib" "$exe"
 "$qt/bin/macdeployqt" "$app" -always-overwrite -no-codesign
+# macdeployqt can replace the core with a fresh copy from the build tree.
+install_name_tool -id "@rpath/$dylib" "$frameworks/$dylib"
+strip -S -x "$frameworks/$dylib"
+otool -D "$frameworks/$dylib" | grep -Fxq "@rpath/$dylib"
 
 # Disallow fallback to the build tree even on the machine that built this.
 otool -l "$exe" | awk '/cmd LC_RPATH/ {getline; getline; sub(/^ *path /, ""); sub(/ \(offset [0-9]+\)$/, ""); print}' |

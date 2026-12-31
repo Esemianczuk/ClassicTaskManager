@@ -6,7 +6,7 @@
 
 [Download](https://github.com/Esemianczuk/ClassicTaskManager/releases/latest) · [Build from source](native/README.md#build) · [Platform support](native/README.md#what-varies-by-operating-system) · [Benchmarks](native/benchmarks/README.md)
 
-![Classic Task Manager fades into wintop on a 64-thread Threadripper, an RTX 4090 and four physical drives](docs/classic-task-manager.gif)
+![Merging Performance and GPU, resizing the panes, stacking them and returning to separate tabs](docs/combined.gif)
 
 </div>
 
@@ -14,15 +14,23 @@ Follow a window to its worker processes, find out what’s using your VRAM, or e
 
 **One Rust core** powers the Qt 6 desktop and the Ratatui terminal. Both run without Python. The desktop keeps the gray bevels, blue caption and compact tables, with text, icons and graph traces drawn for your screen’s pixel density.
 
+## Watch CPU and GPU together
+
+Click **+** between **Performance** and **GPU**. Pick **Side by side** for a wide monitor or **Stacked** for longer traces. Drag the divider to resize the graphs. Click **▾** to change the layout, or **−** to separate the tabs. The desktop remembers the layout and the divider position for each orientation.
+
+The same charts stay live through the switch. GPU temperature appears once beside the selected card, and the temperature dialog keeps the full sensor history. Open **System** for memory and thread totals, or **GPU Processes** to sort clients, inspect a process or end its tree. Double-click a graph for a compact view.
+
+In **wintop**, press **+**, choose a preview with the arrow keys and press **Enter**. Press **−** to separate. Both programs also accept `--merge side-by-side` and `--merge stacked` on launch.
+
 ## Download and run
 
-Each archive contains **both applications**. Extract the entire folder before launching. [Verify the SHA-256 checksums](https://github.com/Esemianczuk/ClassicTaskManager/releases/download/v0.1.0/SHA256SUMS).
+Each archive contains **both applications**. Extract the entire folder before launching. [Verify the SHA-256 checksums](https://github.com/Esemianczuk/ClassicTaskManager/releases/download/v0.2.0/SHA256SUMS).
 
 | Platform | Desktop | Terminal |
 | --- | --- | --- |
-| [Linux x86-64](https://github.com/Esemianczuk/ClassicTaskManager/releases/download/v0.1.0/ClassicTaskManager-0.1.0-Linux-x86_64.tar.gz) | `./taskmgr` | `./wintop` |
-| [Windows x64](https://github.com/Esemianczuk/ClassicTaskManager/releases/download/v0.1.0/ClassicTaskManager-0.1.0-Windows-x64.zip) | `ClassicTaskManager.exe` | `.\wintop.exe` |
-| [Apple Silicon](https://github.com/Esemianczuk/ClassicTaskManager/releases/download/v0.1.0/ClassicTaskManager-0.1.0-macOS-arm64.zip) | `Classic Task Manager.app` | `./wintop` |
+| [Linux x86-64](https://github.com/Esemianczuk/ClassicTaskManager/releases/download/v0.2.0/ClassicTaskManager-0.2.0-Linux-x86_64.tar.gz) | `./taskmgr` | `./wintop` |
+| [Windows x64](https://github.com/Esemianczuk/ClassicTaskManager/releases/download/v0.2.0/ClassicTaskManager-0.2.0-Windows-x64.zip) | `ClassicTaskManager.exe` | `.\wintop.exe` |
+| [Apple Silicon](https://github.com/Esemianczuk/ClassicTaskManager/releases/download/v0.2.0/ClassicTaskManager-0.2.0-macOS-arm64.zip) | `Classic Task Manager.app` | `./wintop` |
 
 Linux window management needs X11 with an EWMH window manager and XRes. XWayland can see X11 clients only. Windows binaries are unsigned. The Apple Silicon app targets macOS 14.4 or later, is signed ad hoc and has no Apple notarization. macOS requires Accessibility permission to control other windows. [See the full platform matrix](native/README.md#what-varies-by-operating-system).
 
@@ -31,7 +39,7 @@ Linux window management needs X11 with an EWMH window manager and XRes. XWayland
 Close any previous installation, then run these commands in the download folder as your regular user.
 
 ```sh
-tar -xzf ClassicTaskManager-0.1.0-Linux-x86_64.tar.gz
+tar -xzf ClassicTaskManager-0.2.0-Linux-x86_64.tar.gz
 cd ClassicTaskManager
 bash install.sh
 ```
@@ -67,7 +75,7 @@ The demo uses a real, rate-limited loopback transfer. **View → Temperatures** 
 ## wintop
 
 ```sh
-wintop --logical
+wintop --logical --merge side-by-side
 wintop --tab gpu
 wintop --tab network --ascii
 wintop --tab drives --once --width 120 --height 36
@@ -75,7 +83,8 @@ wintop --tab drives --once --width 120 --height 36
 
 | Key | Action | Key | Action |
 | --- | --- | --- | --- |
-| **1–8** | Switch tabs | **F9** or right-click | Open actions |
+| **1–8** | Switch tabs in display order | **F9** or right-click | Open actions |
+| **+** | Choose a combined layout | **−** | Separate the tabs |
 | **c** | Toggle logical CPU graphs | **h** | Show temperatures |
 | **F3** | Filter | **F6** | Sort |
 | **n** | Switch network views | **F4** | Inspect process tree |
@@ -90,7 +99,7 @@ wintop --tab drives --once --width 120 --height 36
 
 ## How much lighter is it?
 
-On one Linux workstation with roughly 1,200 processes, the median sampling time fell from **172 ms to 62 ms**. The desktop and terminal comparisons used the logical CPU view at one refresh per second.
+In the v0.1.0 comparison on a Linux workstation with roughly 1,200 processes, the median sampling time fell from **172 ms to 62 ms**. The desktop and terminal comparisons used the logical CPU view at one refresh per second.
 
 | Measure | Original Python | Native |
 | --- | ---: | ---: |
@@ -102,6 +111,15 @@ On one Linux workstation with roughly 1,200 processes, the median sampling time 
 Terminal traffic increased 18% in that run. [Both runs, raw measurements, test coverage and limitations](native/benchmarks/README.md) are included. The [original Python revision](https://github.com/Esemianczuk/ClassicTaskManager/tree/177a996d4b6c53ffa276c14eb065367fefad52f1) remains available for historical comparison.
 
 ### About the recordings
+
+The opening recording shows v0.2.0 using live counters. The desktop, networking and terminal tours below the download table show v0.1.0, before the GPU tab moved next to Performance.
+
+<details>
+<summary><strong>Watch the original desktop-to-terminal crossfade</strong> · 64 logical CPUs, RTX 4090 and four drives</summary>
+
+![Classic Task Manager fades into wintop on a 64-thread Threadripper, an RTX 4090 and four physical drives](docs/classic-task-manager.gif)
+
+</details>
 
 The two interfaces were recorded separately on a Ryzen Threadripper 7970X with 64 logical CPUs, a GeForce RTX 4090, a WD_BLACK SN850X, two Samsung 870 QVO SSDs and a 20 TB hard drive. The fades line up matching views. Readings change between takes. Client identities are hidden or blurred.
 

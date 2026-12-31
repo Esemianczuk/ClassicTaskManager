@@ -22,6 +22,7 @@ pub const SHORT: [&str; 8] = [
 ];
 pub const HELP: &[&str] = &[
     "1–8 or Tab / Shift+Tab   Switch views",
+    "+   Combine Performance and GPU or change layout     -   Separate",
     "Arrows, PgUp/Dn, Home/End   Select a row or scroll the columns",
     "Enter   Open properties, switch to a window or show view actions",
     "Right-click / F9 / a   Actions for the selected row or graph",
@@ -34,7 +35,7 @@ pub const HELP: &[&str] = &[
     "Space   Mark windows on Applications or pause on other tabs",
     "c   Toggle all logical CPUs     k   Overlay kernel time",
     "h   Show available hardware temperatures",
-    "5 Networking   n Applications / Adapters   l Include local traffic",
+    "6 Networking   n Applications / Adapters   l Include local traffic",
     "Network applications   j Go to process   Enter Properties   r Connections",
     "i   Inspect row details and application totals     y   Copy row",
     "z or double-click a graph   Expand graphs. Esc restores the table.",

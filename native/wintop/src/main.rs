@@ -36,6 +36,16 @@ use std::{
 };
 use unicode_width::UnicodeWidthStr;
 
+// Page IDs are stable keys for the view, column and selection models.
+// Only the display order determines keyboard shortcuts and numeric CLI tabs.
+const TAB_ORDER: [usize; 8] = [APPS, PROC, SVC, PERF, GPU, NET, USERS, DISKS];
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, clap::ValueEnum)]
+enum Merge {
+    Stacked,
+    SideBySide,
+}
+
 fn tab_index(s: &str) -> Result<usize, String> {
     let key = s.to_ascii_lowercase();
     match key.as_str() {
@@ -49,7 +59,7 @@ fn tab_index(s: &str) -> Result<usize, String> {
                 key.parse::<usize>()
                     .ok()
                     .filter(|n| (1..=8).contains(n))
-                    .map(|n| n - 1)
+                    .map(|n| TAB_ORDER[n - 1])
             })
             .ok_or_else(|| "Choose a tab name, 1–8, or adapters.".into()),
     }
@@ -61,9 +71,12 @@ fn tab_index(s: &str) -> Result<usize, String> {
     after_help = "1–8 switch tabs. F9 opens actions. ? shows help. q quits."
 )]
 struct Cli {
-    /// Applications, Processes, Services, Performance, Networking, Users, GPU, Drives, Adapters
+    /// Applications, Processes, Services, Performance, GPU, Networking, Users, Drives, Adapters
     #[arg(long,value_parser=tab_index,value_name="NAME")]
     tab: Option<usize>,
+    /// Combine Performance and GPU in one view
+    #[arg(long, value_enum)]
+    merge: Option<Merge>,
     /// Open one graph per logical CPU
     #[arg(long)]
     logical: bool,
@@ -91,6 +104,8 @@ struct App {
     s: V,
     opt: Options,
     page: usize,
+    merge: Option<Merge>,
+    pair_tab: usize,
     views: [View; 9],
     plots: Plots,
     interval: f64,
@@ -120,7 +135,7 @@ impl App {
             || term == "linux"
             || (cfg!(unix) && locale.is_some_and(|s| !s.to_lowercase().contains("utf")));
         let desktop = cfg!(any(target_os = "macos", windows)) || env::var_os("DISPLAY").is_some();
-        let page = cli.tab.unwrap_or(if cli.logical {
+        let page = cli.tab.unwrap_or(if cli.logical || cli.merge.is_some() {
             PERF
         } else if desktop {
             APPS
@@ -134,7 +149,13 @@ impl App {
                 logical: cli.logical,
                 ..Default::default()
             },
-            page,
+            page: if cli.merge.is_some() && page == PERF {
+                GPU
+            } else {
+                page
+            },
+            merge: cli.merge,
+            pair_tab: if page == GPU { GPU } else { PERF },
             views: std::array::from_fn(View::new),
             plots: Plots::default(),
             interval: cli.interval,

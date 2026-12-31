@@ -66,7 +66,10 @@ class Tabs final : public QTabWidget {
                 {"Performance", 95},  {"Networking", 87}, {"Users", 55},
                 {"GPU", 47},          {"Drives", 59},     {"Adapters", 74}};
             auto size = QTabBar::tabSizeHint(i);
-            size.setWidth(std::max(size.width(), classic.value(tabText(i))));
+            int width = classic.value(tabText(i));
+            if (count() == 8 && window()->width() < 660)
+                width -= 6;
+            size.setWidth(std::max(size.width(), width));
             return size;
         }
     };

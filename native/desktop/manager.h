@@ -43,13 +43,19 @@ class Stats : public QGroupBox {
     void set(QStringList);
 };
 class Manager;
+class Combined;
 class Performance : public QWidget {
   public:
     explicit Performance(Manager*);
     void sample(const Row&, bool compact);
     void toggle(bool logical, bool kernel);
     void compact(bool);
-    QWidget *processor, *thermal, *details;
+    QWidget *processor, *thermal, *details, *charts;
+    void present();
+    void refreshTemps(bool skipGpu);
+    bool eventFilter(QObject*, QEvent*) override;
+    void arrange(bool, bool);
+    bool joined = false, side = false;
     QHash<S, Track> sensors;
     QGroupBox *cpuBox, *memoryBox;
     Meter *cpu, *memory;
@@ -57,6 +63,8 @@ class Performance : public QWidget {
 
   private:
     QLabel *model, *speed, *temps;
+    QHash<S, Row> bestTemps;
+    bool omitGpu = false;
     QGridLayout* grid;
     Stats *totals, *commit, *physical, *slab, *system;
     QList<Graph*> cores;
@@ -88,6 +96,15 @@ class Networking : public QWidget {
 class Graphics : public QWidget {
   public:
     explicit Graphics(Manager*);
+    void present();
+    void arrange(bool joined, bool side);
+    void selectDevice(int i) { device->setCurrentIndex(i); }
+    QWidget *header, *charts, *clients;
+    QLabel* error;
+    Fn changed;
+    bool showsTemperature() const;
+    bool hasDevice() const { return !device->isHidden(); }
+    bool eventFilter(QObject*, QEvent*) override;
     void sample(const Row&, const Index&);
     Table* table;
 
@@ -96,7 +113,10 @@ class Graphics : public QWidget {
     QGridLayout* grid;
     QGroupBox* meterFrame;
     QWidget* commandStrip;
-    QLabel *info, *error, *summary;
+    bool joined = false, side = false;
+    QLabel *info, *summary;
+    friend class Combined;
+    void badges();
     Meter* meter;
     Graph* graphs[4];
     QGroupBox* boxes[4];
@@ -106,6 +126,33 @@ class Graphics : public QWidget {
     int phase = 0;
     S current;
     void redraw();
+};
+enum class Layout { Separate, Columns, Rows };
+class Combined final : public QScrollArea {
+  public:
+    explicit Combined(Manager*);
+    void setMode(Layout);
+    void updateView(bool compact);
+    void openClients();
+    bool merged() const { return mode != Layout::Separate; }
+    Layout mode = Layout::Separate;
+
+  private:
+    Manager* manager;
+    Performance* perf;
+    Graphics* gpu;
+    QSplitter* splitter;
+    QVBoxLayout* stack;
+    QWidget *strip, *accessory;
+    QPushButton *system, *processes;
+    QToolButton *join, *arrow;
+    QLabel* gpuLabel;
+
+    bool small = false;
+    bool returnToGpu = false;
+    void updateButton();
+    void restoreSplit();
+    void saveSplit();
 };
 class Drives : public QWidget {
   public:
@@ -156,9 +203,11 @@ class Manager final : public Classic {
     Performance* perf;
     Networking* net;
     Graphics* gpu;
+    Combined* combined;
     Drives* drives;
     Table *apps, *proc, *svc, *users;
     Table* current() const;
+    void selectPage(int index);
     void go(const Row&);
     void goPid(Val, Val start = {});
     Row process(const Row&) const;
@@ -211,6 +260,7 @@ class Manager final : public Classic {
     void menus();
     void setupTray();
     void speed(int);
+    friend class Combined;
     void tabChanged();
     void buttonsChanged();
     void filterProcesses();

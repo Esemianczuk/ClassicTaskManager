@@ -2,10 +2,10 @@
 //! Menu and confirmation arguments are copies of the original selection.
 use crate::{
     dialog::{Cmd, Dialog, Mode, Topic},
-    screen::clean,
+    screen::{clean, Hit},
     spec::*,
     table::*,
-    App,
+    App, Merge,
 };
 use serde_json::{json, Value as V};
 use std::{
@@ -362,7 +362,7 @@ impl App {
                 if matches!(page, PERF | NET | ADAPTERS | GPU | DISKS) {
                     d.add("z", "Expand Graphs                Z")
                 }
-                if page == PERF {
+                if page == PERF || self.combined() {
                     d.add("cpu", "CPU History...");
                     if !list(&self.s["temperatures"]).is_empty() {
                         d.add("h", "Temperatures                 H")
@@ -371,10 +371,25 @@ impl App {
                 if page == GPU {
                     d.add("g", "Select GPU...")
                 }
+                d.add("+", "Performance + GPU...         +");
+                if self.merge.is_some() {
+                    d.add("-", "Separate Performance and GPU -");
+                }
                 if matches!(page, NET | ADAPTERS) {
                     d.add("n", "Applications / Adapters      N")
                 }
                 d.add("r", "Resource Monitor             R")
+            }
+            "+" => {
+                d.title = "Performance + GPU".into();
+                d.mode = Mode::Merge;
+                d.place = self
+                    .hits
+                    .iter()
+                    .find_map(|(a, hit)| (*hit == Hit::Cmd("+")).then_some((a.x + a.w / 2, 3)));
+                d.item("Stacked", Cmd::Merge(Merge::Stacked));
+                d.item("Side by side", Cmd::Merge(Merge::SideBySide));
+                d.pos = usize::from(self.merge == Some(Merge::SideBySide));
             }
             "speed" => {
                 d.title = "Update Speed".into();
@@ -675,6 +690,10 @@ impl App {
                 }
             }
             Cmd::Sort(k) => self.sort(k),
+            Cmd::Merge(layout) => {
+                self.merge = Some(layout);
+                self.tab(self.pair_tab);
+            }
             Cmd::Logical(flag) => self.opt.logical = flag,
             Cmd::Device(idx) => self.device(idx),
             Cmd::Process(p) => self.process_menu(p, None),
