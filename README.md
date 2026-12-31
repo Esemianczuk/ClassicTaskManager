@@ -8,7 +8,7 @@ Both interfaces replay the same measurements at an accelerated pace. Each fade h
 
 **Recorded on** a Ryzen Threadripper 7970X, a GeForce RTX 4090, a WD_BLACK SN850X, two Samsung 870 QVO SSDs and a 20 TB hard drive.
 
-[Desktop demo](docs/desktop.gif) · [Terminal demo](docs/wintop.gif) · [Reading the counters](#reading-the-counters) · [Process controls](#process-controls)
+[Desktop demo](docs/desktop.gif) · [Terminal demo](docs/wintop.gif) · [Networking and temperatures](#networking-and-temperatures) · [Reading the counters](#reading-the-counters) · [Process controls](#process-controls)
 
 ## Quick start
 
@@ -25,6 +25,22 @@ git clone https://github.com/Esemianczuk/ClassicTaskManager.git
 cd ClassicTaskManager
 ```
 
+## Networking and temperatures
+
+**Networking** opens on **Applications**. Sort by TCP send, receive or total speed, then select an app to follow its traffic. Use **Go To Process** to find the owner or **Connections** to inspect endpoints in Resource Monitor. Switch to **Adapters** to compare network interfaces and optionally show virtual devices.
+
+![Matching desktop and terminal views of traffic by app, physical adapters, disk temperatures and the hardware sensor list](docs/networking-and-temperatures.gif)
+
+The two views replay the same samples. Application names are masked and the recording omits IP addresses, usernames and PIDs.
+
+Open **Performance → Temperatures** or press **h** in wintop to see the available sensors and their sources. The desktop graphs the selected sensor and tracks its minimum and maximum while the window is open. **Drives** shows readings alongside activity for each disk with a matching sensor.
+
+| Green | Amber | Red |
+| --- | --- | --- |
+| Below 60 °C | 60 to under 80 °C | 80 °C and above |
+
+These colors help you scan the readings. Each component has its own operating limits. Missing or stale readings disappear automatically.
+
 ## wintop in a terminal
 
 Run in a local terminal or over SSH. The terminal interface uses Python's curses module and runs without Qt.
@@ -39,6 +55,8 @@ Run `/usr/bin/python3 -B install_wintop.py` to add the `wintop` command for your
 ```sh
 wintop
 wintop --logical
+wintop --tab network
+wintop --tab adapters
 wintop --tab gpu --interval 0.5
 wintop --tab drives --ascii
 wintop --tab performance --once --width 120 --height 36
@@ -60,6 +78,9 @@ Use a UTF-8 terminal with 256 colors for the blue title bar, gray controls and g
 | **Delete**, **K** | Close a window, force-end a process or preview a tree kill with K. Destructive process prompts default to Cancel. |
 | **Space** on Applications | Mark windows for group actions, including tile and cascade. |
 | **c**, right-click the CPU graph | Switch between total and logical CPU graphs. **k** toggles kernel time. |
+| **5**, then **n** | Open Networking and switch between Applications and Adapters. |
+| **l**, **j**, **r** on Network Applications | Toggle local traffic, jump to the selected process, or inspect connections. |
+| **h** | Open the hardware temperature list. Esc returns to the current view. |
 | **g**, right-click the GPU graph | Choose a GPU. The charts use counters exposed by NVML. Individual CUDA cores have no live chart. |
 | **z**, double-click a graph | Expand the graph view. Esc restores the table. |
 | **i**, **y**, **r** | Inspect all row fields and application accounting notes, copy selected fields with X11 `xclip`, or open Resource Monitor. |
@@ -91,7 +112,7 @@ The installer copies the runtime into `~/Applications/ClassicTaskManager` and cr
 | **Processes** | Right-click a process to see its family tree, request termination, suspend, resume, change its nice level or choose CPU affinity. Double-click for paths, memory details, threads and open files. |
 | **Services** | Inspect loaded system and user services. Follow the main PID or start, stop and restart the unit. |
 | **Performance** | Right-click the CPU meter or any CPU graph to switch between one combined graph and one per logical CPU. Hover over an individual graph for its GHz reading. Enable kernel time to add a red trace. |
-| **Networking** | Pick an adapter for send and receive histories. Include virtual interfaces as needed. **Resource Monitor** shows TCP/UDP endpoints, disk activity by process and active local volumes. |
+| **Networking** | Search Applications by name, user or PID. Toggle local traffic or click **All Applications** to reset the search and selection. The second tab, **Adapters**, shows send and receive history by interface. |
 | **Users** | Inspect login sessions, filter processes by user, switch, lock, or log off. |
 | **GPU** | Choose a card to see utilization, VRAM, temperature, power, clocks, video encode and decode, and the programs using the device. Right-click a row for the same process controls. |
 | **Drives** | Select a physical disk to compare read and write speeds, active time, IOPS, latency and queue depth. Click a column header to sort. Green tracks reads and yellow tracks writes. |
@@ -117,6 +138,9 @@ The installer copies the runtime into `~/Applications/ClassicTaskManager` and cr
 - **CPU and memory** use machine-wide percentages and resident bytes. One busy logical CPU on a 64-thread machine contributes about 1.6%. The GHz display averages current reported frequencies, including idle CPUs, and shows the fastest current reading. Application RAM sums RSS, so shared pages may count more than once. Physical memory in use is total minus MemAvailable. Commit Charge uses Linux Committed_AS and CommitLimit. Sizes use powers of 1024.
 - **GPU activity** on Applications estimates combined activity by adding the available per-process streaming multiprocessor readings, capped at 100%. Overlapping work and gaps in driver sampling make this different from board utilization. With multiple GPUs, each process contributes its highest reported utilization and the sum of its known allocations. Graphics (**G**) and compute (**C**) contexts on the same GPU share one allocation total per PID. A dash means a counter is unavailable. On the GPU history graph, the yellow trace represents memory-controller activity.
 - **Drive pressure** has two views. Active time is the percentage of the interval a physical disk was busy. The separate system I/O pressure reading is Linux PSI `some avg10`, the recent percentage of time at least one task was stalled on I/O. The app reads kernel counters and cached model information. It does not open raw drives or issue SMART commands.
+- **Network applications** use Linux socket diagnostics and visible process descriptors. Each socket counts once. Verified desktop apps include their workers. Other processes get their own rows. Hidden owners and sockets shared across groups appear under **Unattributed**. Turning off local traffic excludes detected same-host connections, including loopback.
+- **TCP speeds** need two samples of the same open socket. Short connections can escape sampling. Byte totals cover currently open TCP sockets. UDP reports socket counts only. Adapter counters also include other protocols and overhead, while a local transfer can appear at both application endpoints.
+- **Temperatures** come from Linux hardware monitors, thermal zones and NVIDIA NVML. The list keeps the labels supplied by the hardware, including memory and chipset sensors when exposed. For ATA disks, an already running UDisks2 service can supply cached SMART readings up to 15 minutes old. The sensor list shows their age. Each disk reading must match one physical device.
 
 ## Process controls
 

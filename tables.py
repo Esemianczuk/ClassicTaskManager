@@ -13,6 +13,17 @@ from PyQt5.QtWidgets import (
     QLabel,
 )
 from classic import Dialog
+from temperatures import band
+
+
+def temperature_color(celsius):
+    return {"cool": "#006332", "warm": "#864600", "hot": "#b31316"}[band(celsius)]
+
+
+def temperature_text(celsius):
+    if celsius is None:
+        return ""
+    return f'<b style="color:{temperature_color(celsius)}">{celsius:.0f} °C</b>'
 
 
 from columns import (
@@ -58,6 +69,8 @@ class Model(QAbstractTableModel):
             )
         if role == Qt.DecorationRole and index.column() == 0 and row.get("icon") is not None:
             return QIcon(QPixmap.fromImage(row["icon"]))
+        if role == Qt.ForegroundRole and kind == "temperature" and row.get(key) is not None:
+            return QColor(temperature_color(row[key]))
         if role == Qt.ForegroundRole and row.get("status") in ("Not Responding", "Failed"):
             return QColor("#a00000")
         if role == Qt.ToolTipRole:

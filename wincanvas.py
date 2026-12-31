@@ -186,6 +186,15 @@ _PALETTE = {
     "cyan": (51, 16, 6, 0),
     "shadow": (240, 240, 0, 0),
     "warning": (124, 252, 1, 7),
+    "cool": (22, 252, 2, 7),
+    "warm": (130, 252, 3, 7),
+    "hot": (124, 252, 1, 7),
+    "cool_paper": (22, 231, 2, 7),
+    "warm_paper": (130, 231, 3, 7),
+    "hot_paper": (124, 231, 1, 7),
+    "cool_selected": (120, 18, 2, 4),
+    "warm_selected": (221, 18, 3, 4),
+    "hot_selected": (210, 18, 1, 4),
     "key": (231, 18, 7, 4),
     "title_icon": (46, 18, 2, 4),
     "button": (16, 252, 0, 7),
@@ -194,12 +203,15 @@ _PALETTE = {
 
 
 def palette(no_color):
-    bold = ("title", "bold", "tab", "key", "warning", "active", "title_icon")
+    bold = ("title", "bold", "tab", "key", "warning", "active", "title_icon") + tuple(
+        s for s in _PALETTE if s.startswith(("cool", "warm", "hot"))
+    )
     if no_color or not curses.has_colors() or "NO_COLOR" in os.environ:
         return {
             s: (
                 curses.A_REVERSE
                 if s in ("title", "selected", "selectnum", "tab", "sort", "key", "active")
+                or s.endswith("_selected")
                 else (
                     curses.A_BOLD
                     if s in bold + ("graph", "red", "yellow")

@@ -206,6 +206,7 @@ class GpuMonitor:
         rates = _Utilization()
         valid = self._call("DeviceGetUtilizationRates", dev, C.byref(rates)) == 0
         state = read("PerformanceState")
+        temperature = read("Temperature", 0)
         limit = read("EnforcedPowerLimit", scale=0.001)
         if limit is None:
             limit = read("PowerManagementLimit", scale=0.001)
@@ -225,7 +226,7 @@ class GpuMonitor:
             memory=rates.memory if valid and rates.memory <= 100 else None,
             encoder=codec("Encoder"),
             decoder=codec("Decoder"),
-            temp=read("Temperature", 0),
+            temp=temperature if temperature is not None and 0 < temperature <= 150 else None,
             fan=read("FanSpeed"),
             watts=read("PowerUsage", scale=0.001),
             limit=limit,

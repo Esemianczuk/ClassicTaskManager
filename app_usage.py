@@ -141,9 +141,14 @@ def summarize(windows, processes):
     and merged GPU allocations. Percentages sum available per-process samples
     up to 100%. An absent metric stays None, including on the first CPU poll.
     """
+    return summarize_with_groups(windows, processes)[0]
+
+
+def summarize_with_groups(windows, processes):
+    """Return the window rows and a PID-to-application map from one process sample."""
     result = [dict(window) for window in windows]
     if not result:
-        return result
+        return result, {}
     index = _index(processes)
     classes = defaultdict(set)
     valid = []
@@ -166,8 +171,10 @@ def summarize(windows, processes):
             continue
         window.update(_EMPTY, usage_tip=reason)
 
+    membership = {}
     if valid:
         groups, owners = _groups(index, classes)
+        membership = {row["pid"]: root for root, members in groups.items() for row in members}
         counts = Counter(owners[w["pid"]] for w in valid)
         totals = {
             pid: _totals(index[pid], members, counts[pid])
@@ -175,4 +182,4 @@ def summarize(windows, processes):
         }
         for window in valid:
             window.update(totals[owners[window["pid"]]])
-    return result
+    return result, membership

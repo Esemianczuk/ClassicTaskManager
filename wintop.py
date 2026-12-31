@@ -1,24 +1,39 @@
 #!/usr/bin/python3
 """wintop — Classic Task Manager in a terminal."""
 import argparse
-from concurrent.futures import ThreadPoolExecutor
-from contextlib import suppress
 import curses
-from functools import partial
 import locale
 import os
 import shutil
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
+from functools import partial
 
 from columns import size
+from temperatures import band
 from wincanvas import Canvas, fit, palette
 from wincommands import Commands
-from winlist import APPS, PROC, SVC, PERF, NET, USERS, GPU, DISKS, TABS, View, records, value
+from winlist import (
+    ADAPTERS,
+    APPS,
+    DISKS,
+    GPU,
+    NET,
+    PERF,
+    PROC,
+    SVC,
+    TABS,
+    USERS,
+    View,
+    records,
+    value,
+)
 from winmon import Monitor
 from winplots import Plots
-from winpopup import Dialogs
+from winpopup import Dialogs, HighlightedValue
 
 SHORT = ("Apps", "Processes", "Services", "Perf", "Network", "Users", "GPU", "Drives")
 SPEEDS = {0.5: "High", 1: "Normal", 4: "Low"}
@@ -57,6 +72,9 @@ HELP = [
     "Del   End task or process     K   End process tree",
     "Space   Mark windows on Applications or pause on other tabs",
     "c   Toggle all logical CPUs     k   Overlay kernel time",
+    "h   Show available hardware temperatures",
+    "5 Networking   n Applications / Adapters   l Include local traffic",
+    "Network applications   j Go to process   Enter Properties   r Connections",
     "i   Inspect row details and application totals     y   Copy row",
     "z or double-click a graph   Expand graphs. Esc restores the table.",
     "g   Select GPU     f / o / v   File, Options, View menus",
@@ -69,6 +87,9 @@ NOTES = [
     "Unavailable counters are shown as dashes. GPU actions affect the whole process.",
     "Applications group related processes. Shared memory can appear in multiple RSS totals.",
     "Drive active time and queue depth use kernel disk statistics. I/O pressure is system-wide.",
+    "Application rates measure TCP only. UDP shows socket counts, not bandwidth.",
+    "Received and sent bytes are totals for current TCP sockets. Closed sockets drop out.",
+    "Temperature colors are visual guides, not hardware alarms.",
     "On SSH and text consoles, window management requires access to your X11 desktop.",
     "Services and sessions depend on D-Bus. Authorization follows the current user.",
     "Some command arguments, paths and window titles may contain private information.",
@@ -81,11 +102,21 @@ def percent(x):
 
 class Wintop(Commands, Dialogs):
     def __init__(self, page=PROC, ascii=False, interval=1, logical=False):
+        self.adapters = page == ADAPTERS
+        if self.adapters:
+            page = NET
         self.page, self.ascii, self.interval = page, ascii, interval
         self.views = [View(i) for i in range(len(TABS))]
+        self.adapter_view = View(ADAPTERS)
         self.plots = Plots(ascii)
         self.options = dict(
-            all=True, kernel_threads=False, virtual=False, device=0, per_core=logical, kernel=False
+            all=True,
+            kernel_threads=False,
+            virtual=False,
+            local=True,
+            device=0,
+            per_core=logical,
+            kernel=False,
         )
         self.snapshot = {}
         self.paused = self.finished = self.compact = False
@@ -102,10 +133,14 @@ class Wintop(Commands, Dialogs):
 
     @property
     def view(self):
+        if self.page == NET and self.adapters:
+            return self.adapter_view
         return self.views[self.page]
 
     @property
     def title(self):
+        if self.page == NET:
+            return "Networking - " + ("Adapters" if self.adapters else "Applications")
         return TABS[self.page]
 
     @property
@@ -119,18 +154,18 @@ class Wintop(Commands, Dialogs):
 
     def repopulate(self, first=False):
         if self.snapshot and self.page != PERF:
-            self.view.update(records(self.page, self.snapshot, self.options), first)
+            self.view.update(records(self.view.page, self.snapshot, self.options), first)
 
     def apply(self, s):
         initial = not self.snapshot
         self.snapshot = s
         self.options["device"] %= max(1, len(s["gpus"]))
         self.plots.sample(s)
-        for v in self.views:
+        for v in (*self.views, self.adapter_view):
             if v.page != PERF:
-                # CPU is unknown on the first sample. Keep the sorted list at
-                # the top until a specific process is chosen.
-                v.update(records(v.page, s, self.options), initial and v.page != PROC)
+                # Keep CPU and application TCP lists at the top until selected.
+                first = initial and v.page not in (PROC, NET)
+                v.update(records(v.page, s, self.options), first)
         self.refresh_dialog()
         self.dirty = True
 
@@ -188,8 +223,17 @@ class Wintop(Commands, Dialogs):
         if self.page != page % len(TABS):
             self.compact = False
         self.page = page % len(TABS)
+        if self.page == NET:
+            self.adapters = False
         self.repopulate()
         self.notice = ""
+        self.dirty = True
+
+    def network_page(self, adapters):
+        self.adapters = adapters
+        self.last_click = None
+        self.notice = ""
+        self.repopulate()
         self.dirty = True
 
     def goto(self, page, predicate):
@@ -218,6 +262,12 @@ class Wintop(Commands, Dialogs):
 
     def toggle(self, key):
         self.options[key] = not self.options[key]
+        if key in ("local", "virtual") and self.snapshot:
+            v = self.views[NET] if key == "local" else self.adapter_view
+            v.update(records(v.page, self.snapshot, self.options))
+            if v.page == ADAPTERS and v.rows and not v.item():
+                v.choose(0)
+            return
         self.repopulate()
 
     def pause(self):
@@ -271,7 +321,10 @@ class Wintop(Commands, Dialogs):
             return self.error(self.snapshot.get("gpu_error") or "No NVIDIA device detected.")
         self.menu(
             "Select GPU",
-            [(f"GPU {d['index']}   {d['name']}", partial(self.device, i)) for i, d in enumerate(devices)],
+            [
+                (f"GPU {d['index']}   {d['name']}", partial(self.device, i))
+                for i, d in enumerate(devices)
+            ],
             point,
             self.options["device"],
         )
@@ -286,6 +339,7 @@ class Wintop(Commands, Dialogs):
                 self.checkitem("all", "Show Processes From All Users"),
                 self.checkitem("kernel_threads", "Show Kernel Threads"),
                 self.checkitem("virtual", "Show Virtual Adapters"),
+                self.checkitem("local", "Include Local / Loopback Traffic"),
                 self.checkitem("kernel", "Show Kernel Times"),
                 ("Update Speed...", self.speeds),
             ],
@@ -319,12 +373,21 @@ class Wintop(Commands, Dialogs):
             items.append(("CPU History...", self.cpu_menu))
         if self.page == GPU:
             items.append(("Select GPU...", self.gpu_menu))
+        if self.page == NET:
+            items.append(
+                ("Applications / Adapters      N", partial(self.network_page, not self.adapters))
+            )
+        if self.page == PERF and self.snapshot.get("temperatures"):
+            items.append(("Temperatures                 H", self.temperatures))
         self.menu("View", items + [("Resource Monitor             R", self.resources)], (17, 2))
 
     def file_menu(self):
         self.menu(
             "File",
-            [("New Task (Run...)        F2", self.new_task), ("Exit                    F10", self.quit)],
+            [
+                ("New Task (Run...)        F2", self.new_task),
+                ("Exit                    F10", self.quit),
+            ],
             (1, 2),
         )
 
@@ -333,7 +396,10 @@ class Wintop(Commands, Dialogs):
             return self.cpu_menu()
         v = self.view
         items = [
-            (v.available[k][1] + (("  ▼" if v.desc else "  ▲") if v.key == k else ""), partial(v.sort, k))
+            (
+                v.available[k][1] + (("  ▼" if v.desc else "  ▲") if v.key == k else ""),
+                partial(v.sort, k),
+            )
             for k in v.columns
         ]
         self.menu("Sort By", items, selected=v.columns.index(v.key) if v.key in v.columns else 0)
@@ -344,6 +410,7 @@ class Wintop(Commands, Dialogs):
         v = self.view
 
         def apply(keys):
+            keys = [key for key in keys if key in v.available]
             if not keys:
                 raise ValueError("Choose at least one column.")
             v.columns = keys
@@ -389,7 +456,9 @@ class Wintop(Commands, Dialogs):
             ]
 
         self.inspect(
-            "wintop Help", ("Keyboard", "Counters", "About"), lambda page: [s for s in content(page) if s]
+            "wintop Help",
+            ("Keyboard", "Counters", "About"),
+            lambda page: [s for s in content(page) if s],
         )
 
     def quit(self):
@@ -411,7 +480,9 @@ class Wintop(Commands, Dialogs):
             if lines:
                 lines.append("")
             return lines + [
-                f"{label:<20}  {value(r,k,kind)}" for k, label, _, kind in v.available.values()
+                f"{label:<20}  {value(r,k,kind)}"
+                for k, label, _, kind in v.available.values()
+                if kind != "temperature" or r.get(k) is not None
             ]
 
         self.inspect(self.title + "  -  Details", ("Details",), show)
@@ -420,12 +491,34 @@ class Wintop(Commands, Dialogs):
         if self.page in (PERF, GPU, NET, DISKS):
             self.compact = not self.compact
 
+    def temperatures(self):
+        if not self.snapshot.get("temperatures"):
+            return self.message("No temperature readings available.")
+
+        def sensors(_):
+            rows = []
+            for sensor in self.snapshot.get("temperatures", ()):
+                temp = sensor["celsius"]
+                number = f"{temp:.1f}"
+                unit = "C" if self.ascii else "°C"
+                label = unit.ljust(max(2, 10 - len(number))) + sensor["name"]
+                if sensor.get("source"):
+                    label += "   " + sensor["source"]
+                if sensor.get("age") is not None:
+                    label += f"   cached {sensor['age']} s ago"
+                rows.append(HighlightedValue(number, band(temp) + "_paper", label))
+            return rows or ["No temperature readings available."]
+
+        self.inspect("Temperatures", ("All Sensors",), sensors, immediate=True)
+
     def open_row(self):
         row = self.view.item()
         if self.page == APPS and row:
             self.windows(row, "switch")
         elif self.page in (PROC, GPU) and row:
             self.properties(row)
+        elif self.page == NET and not self.adapters:
+            self.network_process(row, properties=True)
         elif self.page in (DISKS, NET):
             self.resources()
         else:
@@ -443,6 +536,15 @@ class Wintop(Commands, Dialogs):
     def keys(self, key):
         if self.popup:
             return self.dialog_key(key)
+        if key == "h":
+            return self.temperatures()
+        if self.page == NET:
+            if key == "n":
+                return self.network_page(not self.adapters)
+            if key == "l" and not self.adapters:
+                return self.toggle("local")
+            if key == "j" and not self.adapters:
+                return self.network_process(self.view.item())
         if self.compact:
             if key in ("z", "esc"):
                 self.compact = False
@@ -501,7 +603,7 @@ class Wintop(Commands, Dialogs):
         elif key in ("left", "right") and self.page != PERF:
             v.left += 1 if key == "right" else -1
         elif key == "esc":
-            if not v.query and self.page == PROC:
+            if not v.query and v.page in (PROC, NET):
                 v.choose(-1)
                 v.top = 0
             if v.query:
@@ -630,6 +732,27 @@ class Wintop(Commands, Dialogs):
             c.text(left + n, 2, "│", "shade")
             left += n + 1
 
+    def network_tabs(self, c, x, y, w):
+        left = x
+        for adapters, name in ((False, "Applications"), (True, "Adapters")):
+            active = self.adapters == adapters
+            text = f"[ {name} ]" if active else f"  {name}  "
+            c.text(left, y, text, "tab" if active else "face")
+            c.hit(left, y, len(text), 1, ("call", partial(self.network_page, adapters)))
+            left += len(text) + 1
+        if self.adapters:
+            option = "virtual"
+            text = "Virtual adapters" if w < 70 else "Show virtual adapters"
+        else:
+            option = "local"
+            text = "Local (L)" if w < 70 else "Include local / loopback (L)"
+        toggle = ("[x] " if self.options[option] else "[ ] ") + text
+        right = x + w - len(toggle) - 1
+        if left + 9 <= right:
+            c.text(left, y, "N Switch", "blue")
+        c.text(right, y, toggle, "button")
+        c.hit(right, y, len(toggle), 1, ("call", partial(self.toggle, option)))
+
     def body(self, c):
         x, y, w, h = 1, 3, c.w - 2, c.h - 6
         if self.compact:
@@ -649,6 +772,12 @@ class Wintop(Commands, Dialogs):
             self.plots.performance(c, x, y, w, h, self.options["per_core"], self.options["kernel"])
             c.hit(x, y, w, h, ("plot", self.cpu_menu))
             return
+        if self.page == NET:
+            self.network_tabs(c, x, y, w)
+            y, h = y + 1, h - 1
+            if not self.adapters and s.get("net_warning"):
+                c.text(x + 1, y, fit(s["net_warning"], w - 2, c.ascii), "warning")
+                y, h = y + 1, h - 1
         if self.page in (NET, GPU, DISKS):
             top = h if self.compact else max(5, min(h - 4, round(h * 0.56)))
             name = (v.item() or {}).get("name")
@@ -657,6 +786,8 @@ class Wintop(Commands, Dialogs):
                 c.hit(x, y, w, top, ("plot", self.gpu_menu))
             elif self.page == DISKS:
                 self.plots.drives(c, x, y, w, top, name)
+            elif not self.adapters:
+                self.plots.network_app(c, x, y, w, top, v.item(), self.options["local"], not v.query)
             else:
                 self.plots.network(c, x, y, w, top, name)
             if self.page != GPU:
@@ -669,7 +800,7 @@ class Wintop(Commands, Dialogs):
             APPS: s["window_error"] or "No visible windows",
             GPU: "No GPU clients reported",
             DISKS: "No physical drives reported",
-            NET: "No network adapters",
+            NET: "No network adapters" if self.adapters else "No application socket data available.",
             SVC: "No services reported",
             USERS: "No sessions reported",
         }.get(self.page, "No entries")
@@ -694,6 +825,19 @@ class Wintop(Commands, Dialogs):
             GPU: [("GPU", "g"), ("Properties", "enter"), ("End Process", "delete")],
             DISKS: [("Columns", "f8"), ("Resource Monitor...", "r")],
         }
+        if self.page == NET and not self.adapters:
+            entries[NET] = [
+                ("Go To Process", "j"),
+                ("Properties", "enter"),
+                ("Resource Monitor...", "r"),
+            ]
+            if c.w < 72:
+                entries[NET] = [("Process", "j"), ("Properties", "enter"), ("Resources", "r")]
+        if self.page == PERF and self.snapshot.get("temperatures"):
+            if c.w >= 76:
+                entries[PERF].insert(2, ("Temperatures", "h"))
+            else:
+                entries[PERF] = [("CPU", "c"), ("Kernel", "k"), ("Temps", "h"), ("Resources", "r")]
         col = c.w - 1
         for name, key in reversed(entries[self.page]):
             col -= len(name) + 4
@@ -710,7 +854,7 @@ class Wintop(Commands, Dialogs):
             c.hit(0, y, c.w, 1, ("call", lambda: None))
         else:
             if self.page == PERF:
-                desc = "Right-click CPU graph" if col >= 23 else "CPU History"
+                desc = "Right-click CPU graph" if col >= 23 else "CPU History" if col >= 12 else ""
             else:
                 desc = f'{v.pos+1 if v.pos>=0 else "–"}/{len(v.rows)}'
                 if v.query:
@@ -839,6 +983,8 @@ class Wintop(Commands, Dialogs):
 
 
 def tab_index(name):
+    if name.lower() in ("adapters", "adapter"):
+        return ADAPTERS
     for i, label in enumerate(TABS):
         if name.lower() in (label.lower(), SHORT[i].lower(), str(i + 1)) or (
             name.lower() == "cpu" and i == PERF
@@ -854,10 +1000,14 @@ def main(argv=None):
         description="wintop — Classic Task Manager for Linux terminals",
         epilog="1–8 switch tabs. F9 opens actions. ? shows help. q quits.",
     )
-    parser.add_argument("--tab", type=tab_index, metavar="NAME", help=", ".join(TABS))
+    parser.add_argument("--tab", type=tab_index, metavar="NAME", help=", ".join(TABS) + ", Adapters")
     parser.add_argument("--logical", action="store_true", help="open one graph per logical CPU")
     parser.add_argument(
-        "--interval", type=float, default=1, metavar="SECONDS", help="seconds between samples, 0.25–60"
+        "--interval",
+        type=float,
+        default=1,
+        metavar="SECONDS",
+        help="seconds between samples, 0.25–60",
     )
     parser.add_argument("--ascii", action="store_true", help="use only printable ASCII cells")
     parser.add_argument("--no-color", action="store_true", help="use monochrome highlighting")
@@ -872,7 +1022,9 @@ def main(argv=None):
     if args.tab is None:
         args.tab = PERF if args.logical else APPS if os.environ.get("DISPLAY") else PROC
     interactive = (
-        sys.stdin.isatty() and sys.stdout.isatty() and os.environ.get("TERM", "dumb") not in ("dumb", "")
+        sys.stdin.isatty()
+        and sys.stdout.isatty()
+        and os.environ.get("TERM", "dumb") not in ("dumb", "")
     )
     ascii_only = (
         args.ascii

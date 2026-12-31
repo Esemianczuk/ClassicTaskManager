@@ -2,19 +2,19 @@
 
 import json
 import os
-from pathlib import Path
 import shlex
 import shutil
 import subprocess
 from collections import defaultdict
 from functools import partial
+from pathlib import Path
 
+import processes
 from columns import fmt
 from elevation import PINNED_LAUNCHER
-import processes
 from system_info import services, sessions
-from winlist import APPS, PROC, SVC, PERF, NET, USERS, GPU, identity, value
-from winmon import safe_command, process_info, resource_info
+from winlist import APPS, GPU, NET, PERF, PROC, SVC, USERS, identity, value
+from winmon import process_info, resource_info, safe_command
 
 SECTIONS = ("General", "Memory", "Threads", "Open Files")
 
@@ -81,7 +81,9 @@ def family_rows(root, snapshot, ascii=False):
     while stack:
         branches, p = stack.pop()
         pairs.append((branches, p))
-        kids = [ch for ch in children[p["pid"]] if ch["start"] >= p["start"] and ch["pid"] not in seen]
+        kids = [
+            ch for ch in children[p["pid"]] if ch["start"] >= p["start"] and ch["pid"] not in seen
+        ]
         for i, ch in enumerate(reversed(kids)):
             seen.add(ch["pid"])
             stack.append((branches[-15:] + (i > 0,), ch))
@@ -99,7 +101,9 @@ def family_rows(root, snapshot, ascii=False):
 
 
 def service_control(row, action):
-    now = next((s for s in services()[0] if (s["scope"], s["unit"]) == (row["scope"], row["unit"])), None)
+    now = next(
+        (s for s in services()[0] if (s["scope"], s["unit"]) == (row["scope"], row["unit"])), None
+    )
     if not now or (now["pid"], now["active"]) != (row["pid"], row["active"]):
         raise RuntimeError("Service state changed. Refresh and select the unit again.")
     args = ["/usr/bin/systemctl", "--no-pager", "--no-ask-password", "--no-block"]
@@ -157,6 +161,8 @@ class Commands:
 
     def resources(self):
         pages = ("Disk I/O", "Volumes", "Connections")
+        if self.page == NET:
+            pages = ("Connections", "Disk I/O", "Volumes")
 
         def load(section):
             if section != "Disk I/O":
@@ -176,6 +182,19 @@ class Commands:
             ]
 
         self.inspect("Resource Monitor", pages, load)
+
+    def network_process(self, row, properties=False):
+        if not row:
+            return self.message("Select an application with the arrow keys.")
+        if not row.get("pid") or row.get("start") is None:
+            return self.message("No verified owner for these sockets.")
+        try:
+            process = self.process_row(row)
+        except (ValueError, ProcessLookupError) as exc:
+            return self.message(exc)
+        if properties:
+            return self.properties(process)
+        self.go_pid(process["pid"], process["start"])
 
     def process_row(self, row):
         if not row or row.get("start") is None:
@@ -371,7 +390,7 @@ class Commands:
         self.ask("Users", text, lambda: self.job(lambda: session_control(r, act)), name)
 
     def windows(self, row, act):
-        from windows import window_action, arrange, validate_window
+        from windows import arrange, validate_window, window_action
 
         if not row:
             return
@@ -391,7 +410,9 @@ class Commands:
                 self.control(p, act)
         else:
             for win in (
-                rows if len(rows) > 1 and act in ("close", "minimize", "restore", "maximize") else [row]
+                rows
+                if len(rows) > 1 and act in ("close", "minimize", "restore", "maximize")
+                else [row]
             ):
                 window_action(win["xid"], act, expected=win)
         self.request(True)
@@ -402,6 +423,30 @@ class Commands:
             return self.cpu_menu(point)
         if self.page == GPU and not r:
             return self.gpu_menu(point)
+        if self.page == NET:
+            items = []
+            if not self.adapters and r and r.get("pid") and r.get("start") is not None:
+                items.extend(
+                    [
+                        ("Go To Process                J", partial(self.network_process, r)),
+                        ("Properties               Enter", partial(self.network_process, r, True)),
+                    ]
+                )
+            if r:
+                items.append(("Row Details                  I", self.details))
+            items.extend(
+                [
+                    ("Connections...               R", self.resources),
+                    ("Select Columns...           F8", self.columns),
+                    ("Applications / Adapters      N", partial(self.network_page, not self.adapters)),
+                    (
+                        self.checkitem("virtual", "Show Virtual Adapters")
+                        if self.adapters
+                        else self.checkitem("local", "Include Local / Loopback Traffic")
+                    ),
+                ]
+            )
+            return self.menu(self.title, items, point)
         if not r:
             return self.message("Select a row with the arrow keys.")
         if self.page in (PROC, GPU):
@@ -452,6 +497,4 @@ class Commands:
             ]
         else:
             items = [("Resource Monitor", self.resources), ("Select Columns", self.columns)]
-            if self.page == NET:
-                items.append(("Show Virtual Adapters", lambda: self.toggle("virtual")))
         self.menu(self.title, items, point)

@@ -1,6 +1,7 @@
 """Task Manager history plots, LED meters, and counter groups."""
 
 from collections import deque
+from html import escape
 from math import ceil, sqrt, log10
 from PyQt5.QtCore import Qt, QPoint, QRect
 from PyQt5.QtGui import QColor, QPainter, QPolygon
@@ -15,9 +16,12 @@ from PyQt5.QtWidgets import (
     QComboBox,
     QCheckBox,
     QSizePolicy,
+    QStyle,
+    QStyledItemDelegate,
 )
-from classic import bevel
-from tables import size, duration, Table, N_COLUMNS, G_COLUMNS, fmt
+from classic import bevel, Dialog
+from temperatures import highlights
+from tables import size, duration, Table, N_COLUMNS, G_COLUMNS, fmt, temperature_text
 
 LIME = "#00ff00"
 RED = "#ff2222"
@@ -219,6 +223,17 @@ class Performance(QWidget):
         row.addWidget(self.model, 1)
         row.addWidget(self.speed)
         self.main.addWidget(self.processor)
+        self.thermal_strip = QWidget()
+        self.sensor_history = {}
+        thermal = layout(self.thermal_strip, 0, 5, True)
+        self.temperatures = QLabel()
+        self.temperatures.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.temperatures.setTextFormat(Qt.RichText)
+        self.sensors = QPushButton("&Temperatures...")
+        thermal.addWidget(self.temperatures, 1)
+        thermal.addWidget(self.sensors)
+        self.main.addWidget(self.thermal_strip)
+        self.thermal_strip.hide()
         self.cpu, self.memory = Meter(), Meter()
         self.history = CpuGrid()
         self.memhistory = History()
@@ -272,6 +287,27 @@ class Performance(QWidget):
         self.history.sample(cpu, ids, clocks)
         self.model.setText(s["cpu_model"])
         self.model.setToolTip(s["cpu_model"])
+        readings = s.get("temperatures", [])
+        previous, self.sensor_history = self.sensor_history, {}
+        for row in readings:
+            key = row["id"]
+            series = previous.get(key, deque(maxlen=180))
+            series.append((row["celsius"],))
+            self.sensor_history[key] = series
+        self.thermal_strip.setVisible(bool(readings) and not getattr(self.window(), "compact", False))
+        self.thermal_strip.setToolTip(
+            "<qt>"
+            + "<br>".join(
+                escape(row["name"]) + "  " + temperature_text(row["celsius"]) for row in readings
+            )
+            + "</qt>"
+        )
+        self.temperatures.setText(
+            "&nbsp;".join(
+                f'{escape(row["name"])}&nbsp; {temperature_text(row["celsius"])} &nbsp; &nbsp;'
+                for row in highlights(readings)
+            )
+        )
         valid = [n for n in clocks if n is not None]
         average = sum(valid) / len(valid) if valid else None
         self.speed.setText(
@@ -331,8 +367,11 @@ class Network(QWidget):
 
     def sample(self, s):
         self.adapters = s["net"]
+        self.history = {
+            r["name"]: self.history.get(r["name"], deque(maxlen=180)) for r in self.adapters
+        }
         for r in self.adapters:
-            hist = self.history.setdefault(r["name"], deque(maxlen=180))
+            hist = self.history[r["name"]]
             tx, rx = r["tx"], r["rx"]
             hist.append(((tx + rx) if tx is not None and rx is not None else None, tx, rx))
         self.populate()
@@ -350,6 +389,11 @@ class Network(QWidget):
     def changed(self):
         r = self.table.item()
         if not r:
+            self.current = None
+            self.chart.values = deque(maxlen=180)
+            self.chart.update()
+            self.box.setTitle("Network Utilization")
+            self.caption.clear()
             return
         self.current = r["name"]
         hist = self.history[self.current]
@@ -381,6 +425,7 @@ class Graphics(QWidget):
         self.combo.setMinimumWidth(260)
         head.addWidget(self.combo)
         self.detail = QLabel()
+        self.detail.setTextFormat(Qt.RichText)
         head.addWidget(self.detail, 1, Qt.AlignRight)
         main.addLayout(head)
         self.error = QLabel()
@@ -491,7 +536,8 @@ class Graphics(QWidget):
             )
         self.meter.set(d["gpu"], line(d["gpu"], "%"))
         self.detail.setText(
-            f"{line(d['temp'],' °C')}     Fan  {line(d['fan'],'%')}     Power  {line(d['watts'],' W')} / {line(d['limit'],' W')}"
+            (temperature_text(d.get("temp")) + "&nbsp; &nbsp; " if d.get("temp") is not None else "")
+            + f"Fan  {line(d['fan'],'%')} &nbsp; &nbsp; Power  {line(d['watts'],' W')} / {line(d['limit'],' W')}"
         )
         self.summary.setText(
             f"Core  {line(d['core_clock'],' MHz')}      Memory  {line(d['mem_clock'],' MHz')}      Memory I/O  {line(d['memory'],'%')}      State  P{line(d['pstate'])}      Driver  {d['driver'] or '—'}"
@@ -512,3 +558,98 @@ class Graphics(QWidget):
             )
             rows.append(row)
         self.table.fill(rows)
+
+
+class _TemperatureValue(QStyledItemDelegate):
+    """Keep the value's color legible even on the selected row."""
+
+    def paint(self, painter, option, index):
+        if not option.state & QStyle.State_Selected:
+            return super().paint(painter, option, index)
+        painter.save()
+        painter.fillRect(option.rect, QColor("#d7ebff"))
+        painter.setPen(index.data(Qt.ForegroundRole))
+        painter.drawText(option.rect.adjusted(3, 0, -4, 0), Qt.AlignRight | Qt.AlignVCenter, index.data())
+        painter.restore()
+
+
+class SensorPanel(Dialog):
+    """A live sensor list with observed extrema since the dialog opened."""
+
+    def __init__(self, parent, recent=None):
+        super().__init__(parent, "Temperatures")
+        self.resize(726, 495)
+        self.setMinimumSize(520, 320)
+        # show_panel immediately refreshes the latest sample. Seed only earlier points.
+        self.history = {
+            key: deque(list(points)[:-1], maxlen=180) for key, points in (recent or {}).items()
+        }
+        self.extrema = {}
+        self.chart = History()
+        self.box = framed("Temperature History", self.chart)
+        self.content.addWidget(self.box, 2)
+        self.table = Table(
+            "Temperatures",
+            [
+                ("name", "Sensor", 188, ""),
+                ("celsius", "Current", 83, "temperature"),
+                ("low", "Minimum", 82, "temperature"),
+                ("high", "Maximum", 83, "temperature"),
+                ("source", "Source", 150, ""),
+            ],
+            lambda r: r["id"],
+            "name",
+        )
+        self.table.horizontalHeader().setStretchLastSection(True)
+        for column in (1, 2, 3):
+            self.table.setItemDelegateForColumn(column, _TemperatureValue(self.table))
+        self.table.selectionUpdated.connect(self.changed)
+        self.content.addWidget(self.table, 4)
+        self.note = QLabel()
+        self.note.setTextFormat(Qt.PlainText)
+        self.content.addWidget(self.note)
+        legend = QLabel(
+            'Color scale &nbsp; <b style="color:#006332">Below 60 °C</b> &nbsp; '
+            '<b style="color:#864600">60–79 °C</b> &nbsp; <b style="color:#b31316">80 °C and up</b>'
+        )
+        legend.setToolTip(
+            "Display colors only. Each device has its own thermal limits. "
+            "Minimum and maximum are measured while this window is open."
+        )
+        self.content.addWidget(legend)
+        self.buttons("Close", None)
+
+    def refresh(self, snapshot):
+        rows = snapshot.get("temperatures", [])
+        if not rows:
+            self.close()
+            return
+        prior = self.history
+        self.history = {}
+        display = []
+        for r in rows:
+            key = r["id"]
+            temp = r["celsius"]
+            series = prior.get(key, deque(maxlen=180))
+            series.append((temp,))
+            self.history[key] = series
+            lo, hi = self.extrema.get(key, (temp, temp)) if key in prior else (temp, temp)
+            self.extrema[key] = min(temp, lo), max(temp, hi)
+            display.append(dict(r, low=self.extrema[key][0], high=self.extrema[key][1]))
+        self.extrema = {r["id"]: self.extrema[r["id"]] for r in rows}
+        self.chart.phase += 1
+        self.table.fill(display)
+        if not self.table.item():
+            self.table.pick(lambda r: r["id"] == rows[0]["id"])
+
+    def changed(self):
+        r = self.table.item()
+        if not r:
+            return
+        self.chart.values = self.history[r["id"]]
+        peak = max(r["high"], max(t for t, in self.chart.values))
+        self.chart.limit = max(100, 10 * ceil(peak / 10))
+        self.chart.update()
+        self.box.setTitle(f'{r["name"]}   0–{self.chart.limit} °C')
+        age = f'   •   SMART sample {int(r["age"])} s old' if "age" in r else ""
+        self.note.setText("Minimum and maximum since opening this window." + age)

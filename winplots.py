@@ -9,6 +9,8 @@ import unicodedata
 from collections import deque
 from math import ceil, log2
 
+from temperatures import band, highlights, summary
+
 
 def _number(n, suffix="", places=0):
     return "-" if n is None else f"{n:,.{places}f}{suffix}"
@@ -84,12 +86,21 @@ class _Area:
         if 0 <= y < self.h and 0 <= x < self.w and text:
             self.c.text(self.x + x, self.y + y, text[: self.w - x], style)
 
-    def heading(self, text, suffix=""):
+    def heading(self, text, suffix="", readings=()):
         text = _printable(text, self.ascii)
         suffix = _printable(suffix, self.ascii)
         space = self.w - 2
         if suffix and len(suffix) + 14 < space:
-            self.write(self.w - 1 - len(suffix), 0, suffix, "blue")
+            right = self.w - 1 - len(suffix)
+            self.write(right, 0, suffix, "blue")
+            # Only recolor actual numbers, preserving labels and unit colors.
+            pos = 0
+            for reading in readings:
+                digits = f"{reading:.0f}"
+                index = suffix.find(digits + ("C" if self.ascii else "°C"), pos)
+                if index >= 0:
+                    self.write(right + index, 0, digits, band(reading))
+                    pos = index + len(digits)
             space -= len(suffix) + 2
         if len(text) > space > 8:
             text = text[: space - 3].rstrip() + "..."
@@ -249,6 +260,7 @@ class Plots:
         self.ids = snapshot.get("cpu_ids", list(range(len(cpu) - 1)))[: len(cpu) - 1]
         self.clocks = dict(zip(self.ids, snapshot.get("ghz", [])))
         self.model = snapshot.get("cpu_model") or "Processor"
+        self.temperatures = snapshot.get("temperatures") or []
         self.mem = snapshot.get("mem", {})
         self.ram = _ratio(self.mem.get("InUse"), self.mem.get("MemTotal"))
         self.pressure = snapshot.get("io_pressure")
@@ -274,6 +286,23 @@ class Plots:
             key = "net", name
             self.adapters[name] = row, key
             add(key, row.get("usage"), row.get("rx"), row.get("tx"))
+        # The same application can have two different traffic histories.
+        # Never combine loopback samples with the external-only series.
+        self.network_totals = {}
+        for scope in ("net_apps", "net_external"):
+            entries = snapshot.get(scope, ())
+            for row in entries:
+                if row.get("id") is not None:
+                    add((scope, row["id"]), row.get("rx"), row.get("tx"), row.get("total"))
+            if entries:
+                # The sampler assigns a socket to at most one entry. Exclude
+                # unavailable samples, and never turn a missing rate into 0.
+                totals = {"name": "All Applications"}
+                for field in ("rx", "tx", "total", "tcp", "udp", "listeners"):
+                    known = [r[field] for r in entries if r.get(field) is not None]
+                    totals[field] = sum(known) if known else None
+                self.network_totals[scope] = totals
+                add((scope, None), totals["rx"], totals["tx"], totals["total"])
         for i, row in enumerate(snapshot.get("gpus", ())):
             key = "gpu", row.get("uuid") or row.get("index", i)
             self.gpus.append((row, key))
@@ -303,7 +332,10 @@ class Plots:
         speeds = f"{len(self.ids)} CPUs   Avg {avg}"
         if w >= 94:
             speeds += "   Max " + peak
-        a.heading(self.model, speeds)
+        temps = summary(self.temperatures, ascii=self.ascii)
+        speeds_below = bool(temps and len(temps) + len(speeds) + len(self.model) + 8 > w)
+        right = temps if speeds_below else "   ".join(filter(None, (speeds, temps)))
+        a.heading(self.model, right, [r["celsius"] for r in highlights(self.temperatures)])
         mem = self.mem
         used = _size(mem.get("InUse"))
         total = _size(mem.get("MemTotal"))
@@ -336,7 +368,12 @@ class Plots:
         )
         _meter(a.sub(0, 1 + cpu_h, mw, mem_h), "Mem Usage", self.ram, used)
         cpu_title = "CPU Usage History"
-        if per_core:
+        if speeds_below:
+            if w < 72:
+                cpu_title = "CPU History  " + avg
+            else:
+                cpu_title += "  " + speeds
+        elif per_core:
             cpu_title += f"  {len(self.ids)} CPUs / GHz"
         if kernel:
             cpu_title += f"  Kernel {_pct(self.kernel)}"
@@ -441,10 +478,9 @@ class Plots:
         usage, _, enc, dec, controller = hist[-1]
         name = f"GPU {d.get('index',gpu_index)}   {d.get('name','NVIDIA GPU')}"
         sensors = (
-            f"{_number(d.get('temp'),' C')}   Fan {_pct(d.get('fan'))}   "
-            f"{_number(d.get('watts'))} / {_number(d.get('limit'))} W"
+            f"Fan {_pct(d.get('fan'))}   {_number(d.get('watts'))} / {_number(d.get('limit'))} W"
         )
-        a.heading(name, sensors)
+        self._device_heading(a, name, sensors, d)
         vram = _size(d.get("used")) + " / " + _size(d.get("total"))
         if h < 5 or w < 45:
             a.fields(1, [("GPU", _pct(usage)), ("VRAM", vram)])
@@ -489,6 +525,52 @@ class Plots:
 
     def network(self, canvas, x, y, w, h, selected_name=None):
         self._transfers(self._panel(canvas, x, y, w, h), self.adapters, selected_name, False)
+
+    def _device_heading(self, area, heading, suffix, row):
+        temp = row.get("temp")
+        if temp is None:
+            area.heading(heading, suffix)
+            return
+        label = f"{temp:.0f}" + ("C" if self.ascii else "°C")
+        area.heading(heading, label + "   " + suffix, (temp,))
+
+    def network_app(self, canvas, x, y, w, h, row, local=True, show_all=True):
+        """Selected application TCP rates. UDP is a socket count only."""
+        a = self._panel(canvas, x, y, w, h)
+        scope = "net_apps" if local else "net_external"
+        if not row and show_all:
+            row = self.network_totals.get(scope)
+        key = (scope, (row or {}).get("id"))
+        hist = self.history.get(key)
+        if not row or not hist:
+            a.box("TCP Activity").heading("Select an application to view TCP transfer rates.")
+            return
+        name = row.get("name") or "Unattributed"
+        if row.get("pid") is not None:
+            name += f"   PID {row['pid']}"
+        count = 3 if w >= 96 else 2
+        panels = list(_split(w, count))
+        visible = max(ceil((n - 2) / max(1, (n - 2) // 48)) + 1 for _, n in panels)
+        peak = max([1024] + [v for p in list(hist)[-visible:] for v in p if v is not None])
+        scale = 2 ** ceil(log2(peak))
+        suffix = "Scale  " + _rate(scale)
+        if count == 2:
+            suffix = "TCP total  " + _rate(hist[-1][2]) + "   " + suffix
+        a.heading(name, suffix)
+        footer = 1 if h >= 5 else 0
+        for i, (dx, width) in enumerate(panels):
+            label = ("TCP Receive", "TCP Send", "TCP Total")[i] + "  " + _rate(hist[-1][i])
+            plot = a.sub(dx, 1, width, h - 1 - footer).box(label)
+            _plot(plot, hist, i, scale, color=("graph", "yellow", "cyan")[i])
+        if footer:
+            fields = [
+                ("TCP data sockets", _number(row.get("tcp"))),
+                ("UDP sockets", _number(row.get("udp"))),
+                ("TCP listeners", _number(row.get("listeners"))),
+            ]
+            if row.get("members") is not None:
+                fields.append(("Processes", _number(row["members"])))
+            a.fields(h - 1, fields)
 
     def _transfers(self, a, devices, selected, disk):
         w, h = a.w, a.h
@@ -543,7 +625,7 @@ class Plots:
         count = ceil(width / max(1, width // 48)) + 1
         peak = max([1024] + [v or 0 for point in list(hist)[-count:] for v in point[1:]])
         scale = 2 ** ceil(log2(peak))
-        a.heading(heading, "Scale  " + _rate(scale))
+        self._device_heading(a, heading, "Scale  " + _rate(scale), d)
         _plot(a.sub(0, 1, meter_w, chart_h).box(labels[0] + " " + _pct(active)), hist)
         for i, (dx, size) in enumerate(_split(w - meter_w, 2), 1):
             level = labels[i] + " " + _rate(hist[-1][i])

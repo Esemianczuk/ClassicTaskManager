@@ -5,6 +5,7 @@ import os
 from dataclasses import dataclass, field
 
 from columns import (
+    A_NET_COLUMNS,
     D_COLUMNS,
     G_COLUMNS,
     N_COLUMNS,
@@ -15,6 +16,7 @@ from columns import (
     fmt,
     size,
 )
+from temperatures import band
 from wincanvas import clean, fit
 
 TABS = (
@@ -28,15 +30,28 @@ TABS = (
     "Drives",
 )
 APPS, PROC, SVC, PERF, NET, USERS, GPU, DISKS = range(8)
-COLUMNS = (W_COLUMNS, P_COLUMNS, S_COLUMNS, [], N_COLUMNS, U_COLUMNS, G_COLUMNS, D_COLUMNS)
+# The second Networking view keeps its own selection and column settings.
+ADAPTERS = len(TABS)
+COLUMNS = (
+    W_COLUMNS,
+    P_COLUMNS,
+    S_COLUMNS,
+    [],
+    A_NET_COLUMNS,
+    U_COLUMNS,
+    G_COLUMNS,
+    D_COLUMNS,
+    N_COLUMNS,
+)
 DEFAULTS = (
     ("title", False),
     ("cpu", True),
     ("name", False),
     ("", False),
-    ("name", False),
+    ("total", True),
     ("name", False),
     ("vram", True),
+    ("name", False),
     ("name", False),
 )
 IDS = (
@@ -44,11 +59,21 @@ IDS = (
     ("pid", "start"),
     ("scope", "unit"),
     (),
-    ("name",),
+    ("id",),
     ("sid", "leader", "started"),
     ("device", "pid", "start"),
     ("name", "model", "capacity"),
+    ("name",),
 )
+_APP_NET_WIDTHS = {
+    "rx": ("TCP Recv/s", "TCP Receive/s", 11),
+    "tx": ("TCP Send/s", "TCP Send/s", 11),
+    "total": ("TCP Total/s", "TCP Total/s", 14),
+    "tcp": ("TCP", "TCP data sockets", 5),
+    "udp": ("UDP", "UDP sockets", 5),
+    "listeners": ("Listen", "TCP listeners", 7),
+    "members": ("Procs", "Processes", 6),
+}
 SHORT = {
     "title": "Task",
     "cpu": "CPU",
@@ -141,6 +166,8 @@ FLEX = {
 
 
 def identity(page, r):
+    if page == NET:
+        return r.get("id") or (r.get("pid"), r.get("start"), r.get("name"))
     return tuple(r.get(k) for k in IDS[page])
 
 
@@ -162,7 +189,7 @@ def _typed(v, kind):
 def value(r, key, kind):
     v = _typed(r.get(key), kind)
     if v is None:
-        return "—"
+        return "" if kind == "temperature" else "—"
     if key in ("rss", "vram", "vms", "peak", "shared"):
         return size(v)
     if key in ("queue", "latency", "read_ms", "write_ms"):
@@ -194,7 +221,10 @@ def records(page, s, options):
     if page == DISKS:
         return s["disks"]
     if page == NET:
-        return [r for r in s["net"] if options["virtual"] or r["physical"]] or s["net"]
+        return s.get("net_apps" if options.get("local", True) else "net_external", [])
+    if page == ADAPTERS:
+        rows = s.get("net", [])
+        return [r for r in rows if options.get("virtual") or r.get("physical")] or rows
     if page == GPU and s["gpus"]:
         d = s["gpus"][options["device"] % len(s["gpus"])]
         out = []
@@ -261,8 +291,34 @@ class View:
         self.key, self.desc = DEFAULTS[self.page]
         self.columns = [col[0] for col in COLUMNS[self.page] if col[2] > 0]
         self.available = {col[0]: col for col in COLUMNS[self.page]}
+        self._show_temp = True
+        if self.page == NET:
+            for key, (_, title, _) in _APP_NET_WIDTHS.items():
+                _, _, px, kind = self.available[key]
+                self.available[key] = (key, title, px, kind)
+
+    def _drive_columns(self, rows):
+        """Offer a temperature column only when a drive has a mapped sensor."""
+        show = any(r.get("temp") is not None for r in rows)
+        if show == ("temp" in self.available):
+            return
+        if show:
+            fields = list(self.available.values())
+            fields.insert(4, ("temp", "Temp", 72, "temperature"))
+            self.available = {col[0]: col for col in fields}
+            if self._show_temp:
+                before = list(self.available)[:4]
+                self.columns.insert(sum(k in before for k in self.columns), "temp")
+        else:
+            self._show_temp = "temp" in self.columns
+            del self.available["temp"]
+            self.columns = [k for k in self.columns if k != "temp"] or ["name"]
+            if self.key == "temp":
+                self.key, self.desc = self.columns[0], False
 
     def update(self, raw, first=False):
+        if self.page == DISKS:
+            self._drive_columns(raw)
         search = self.query.casefold().strip()
         rows = [r for r in raw if matches(r, search)]
         kind = self.available[self.key][3] if self.key in self.available else ""
@@ -291,7 +347,7 @@ class View:
             # Explicit initial selection on startup, device or filter change.
             # Normal refreshes never pass first=True.
             n = 0
-            if self.page in (NET, DISKS):
+            if self.page in (ADAPTERS, DISKS):
                 n = max(
                     range(len(rows)),
                     key=lambda i: (
@@ -371,16 +427,29 @@ class View:
             if k == "name" and self.page == DISKS:
                 n = 9 if width < 98 else 10
                 title = "Disk"
+            if self.page == DISKS and "temp" in self.columns and width < 98:
+                n = {"capacity": 8, "read_rate": 10, "write_rate": 10, "temp": 7}.get(k, n)
             if self.page == APPS and k == "status":
                 n = 16
             if self.page == SVC and k == "name":
                 n = 24
+            if self.page == NET:
+                if k == "name":
+                    title = "Application"
+                elif k in _APP_NET_WIDTHS:
+                    short, _, n = _APP_NET_WIDTHS[k]
+                    if width < 112:
+                        title = short
             # One cell for the divider, one extra for the active sort arrow.
             n = max(len(title) + 1 + (self.key == k), n, 7 if kind == "pct" else 0)
             fields.append([k, title, kind, n])
         minimum = dict(FLEX)
         if self.page == APPS:
             minimum["status"] = 15  # "Not Responding" needs 14 cells.
+        if self.page == DISKS and "temp" in self.columns and width < 98:
+            minimum["model"] = 12
+        if self.page == NET:
+            minimum["name"] = 16 if width >= 75 else 10
 
         def floor(f):
             return min(f[3], minimum.get(f[0], f[3]))
@@ -438,6 +507,18 @@ class View:
                         else "numeric" if right else "paper"
                     )
                 )
+                if kind == "temperature":
+                    temp = _typed(row.get(key), kind)
+                    c.fill(left, y + dy, n, 1, " ", style)
+                    if temp is not None:
+                        unit = "C" if c.ascii else "°C"
+                        digits = f"{temp:.1f}" if n >= 9 else f"{temp:.0f}"
+                        right_edge = left + n - 1 - len(unit)
+                        color = band(temp) + ("_selected" if selected else "_paper")
+                        c.text(right_edge - len(digits), y + dy, digits, color)
+                        c.text(right_edge, y + dy, unit, style)
+                    left += n
+                    continue
                 data = value(row, key, kind)
                 if marked and left == x:
                     data = "* " + data

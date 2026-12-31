@@ -38,7 +38,8 @@ from actions import Actions, item, Receiver
 from sampling import Sampler
 from drives import Drives
 from dialogs import message
-from charts import Performance, Graphics, Network, layout, History, Meter, line
+from networking import Networking
+from charts import Performance, Graphics, SensorPanel, layout, History, Meter, line
 from tables import Table, P_COLUMNS, S_COLUMNS, W_COLUMNS, U_COLUMNS, size
 
 TITLE = "Task Manager"
@@ -242,9 +243,14 @@ class TaskManager(Actions, classic.Chrome, QWidget):
 
         self.perf = Performance()
         self.perf.resources.clicked.connect(self.resources)
+        self.perf.sensors.clicked.connect(self.show_sensors)
         self.tabs.addTab(self.perf, "Performance")
-        self.net = Network()
-        self.net.all.setChecked(self.pref("virtual"))
+        self.net = Networking()
+        self.net.adapters.all.setChecked(self.pref("virtual"))
+        self.net.apps.local.setChecked(self.pref("networkLocal", True))
+        self.net.apps.go.clicked.connect(self.network_process)
+        self.net.apps.connections.clicked.connect(lambda: self.resources(network=True))
+        self.net.apps.table.doubleClicked.connect(lambda: self.properties(self.network_target()))
         self.tabs.addTab(self.net, "Networking")
         self.user_page, v = self.page("Users")
         self.users = Table("Users", U_COLUMNS, lambda r: (r["sid"], r["leader"]), "name")
@@ -280,7 +286,8 @@ class TaskManager(Actions, classic.Chrome, QWidget):
             self.service_page: self.svc,
             self.user_page: self.users,
             self.gpu: self.gpu.table,
-            self.net: self.net.table,
+            self.net: self.net.apps.table,
+            self.net.adapters: self.net.adapters.table,
         }
         self.update_buttons()
 
@@ -323,6 +330,8 @@ class TaskManager(Actions, classic.Chrome, QWidget):
         self.speeds = choices(self.speed_menu, SPEEDS, self.speed, self.set_speed)
         view.addSeparator()
         self.columns_action = item(view, "Select &Columns...", self.columns)
+        self.sensors_action = item(view, "Temperatures...", self.show_sensors)
+        self.sensors_action.setVisible(False)
         self.cpu_menu = view.addMenu("CPU &History")
         self.perf.history.per_core = self.pref("perCore")
         self.cpu_group = choices(
@@ -395,7 +404,7 @@ class TaskManager(Actions, classic.Chrome, QWidget):
             "Ctrl+N runs a task. Ctrl+F finds a process. F5 samples once, even while paused. Right-click a row or a column header for more commands.\n\n"
             "End Task asks a window to close. Delete on Processes or GPU ends the whole program. Shift+Delete ends its tree. Both require confirmation. Suspending a process retains its GPU memory.\n\n"
             "GPU types are G for graphics and C for compute. A dash means no counter was available. CPU percentages use the entire machine.\n\n"
-            "Right-click the CPU graph to see all logical processors or show kernel time in red. Hover for GHz. Select a drive to inspect its I/O activity. Use Ctrl+Tab to change tabs.",
+            "Right-click the CPU graph to see all logical processors or show kernel time in red. Hover for GHz. View → Temperatures lists detected sensors. On Networking, Applications shows TCP rates and socket counts. Adapters shows interface traffic. Use Ctrl+Tab to change tabs.",
         )
 
     def update_buttons(self):
@@ -438,8 +447,12 @@ class TaskManager(Actions, classic.Chrome, QWidget):
             self.perf.cpu.kernel = self.snapshot["cpu"][0][1] if value else None
             self.perf.cpu.update()
 
+    def current_table(self):
+        tab = self.tabs.currentWidget()
+        return self.net.table if tab == self.net else self.tables.get(tab)
+
     def columns(self):
-        tab = self.tables.get(self.tabs.currentWidget())
+        tab = self.current_table()
         if tab:
             tab.columns()
 
@@ -457,6 +470,29 @@ class TaskManager(Actions, classic.Chrome, QWidget):
         self.setWindowTitle(TITLE if value else TITLE + " – Paused")
         self.caption.update()
 
+    def show_sensors(self):
+        if not self.snapshot.get("temperatures"):
+            return
+        for panel in self.panels:
+            if isinstance(panel, SensorPanel):
+                panel.showNormal()
+                panel.raise_()
+                panel.activateWindow()
+                return
+        self.show_panel(SensorPanel(self, self.perf.sensor_history))
+
+    def network_target(self):
+        row = self.net.apps.table.item()
+        if row and row.get("start") is not None:
+            r = self.snapshot.get("index", {}).get(row["pid"])
+            if r and r["start"] == row["start"]:
+                return r
+
+    def network_process(self):
+        target = self.network_target()
+        if target:
+            self.go_process(target["pid"])
+
     def toggle_compact(self):
         self.compact = not self.compact
         for q in (
@@ -468,6 +504,7 @@ class TaskManager(Actions, classic.Chrome, QWidget):
             self.perf.processor,
         ):
             q.setVisible(not self.compact)
+        self.perf.thermal_strip.setVisible(bool(self.snapshot.get("temperatures")) and not self.compact)
         if self.compact:
             self.pad.setContentsMargins(0, 0, 0, 0)
             self.standard_size = self.size()
@@ -503,14 +540,14 @@ class TaskManager(Actions, classic.Chrome, QWidget):
         if event.type() == QEvent.KeyPress:
             k, mod = event.key(), event.modifiers()
             if k == Qt.Key_Escape:
-                if obj in (self.search, self.service_search) and obj.text():
+                if obj in (self.search, self.service_search, self.net.apps.search) and obj.text():
                     obj.clear()
                 elif self.compact:
                     self.toggle_compact()
                 else:
                     self.close()
                 return True
-            table = self.tables.get(self.tabs.currentWidget())
+            table = self.current_table()
             if not table or obj not in (table, table.viewport()):
                 return False
             if k == Qt.Key_C and mod == Qt.ControlModifier:
@@ -525,6 +562,9 @@ class TaskManager(Actions, classic.Chrome, QWidget):
                     return False
                 if table == self.apps:
                     self.app_action("close" if k == Qt.Key_Delete else "switch")
+                elif table == self.net.apps.table:
+                    if k != Qt.Key_Delete:
+                        self.properties(self.network_target())
                 elif table in (self.proc, self.gpu.table):
                     if k == Qt.Key_Delete:
                         self.do_action(row, "kill_tree" if mod & Qt.ShiftModifier else "kill")
@@ -557,15 +597,23 @@ class TaskManager(Actions, classic.Chrome, QWidget):
                 ("Log Off...", "terminate-session"),
             ]:
                 item(menu, label, lambda a=act: self.user_action(r, a))
-        elif table == self.net.table:
-            item(menu, "Resource Monitor...", self.resources)
+        elif table in (self.net.apps.table, self.net.adapters.table):
+            if table == self.net.apps.table:
+                target = self.network_target()
+                item(menu, "&Go To Process", self.network_process, target)
+                item(menu, "Show Process &Tree...", lambda: self.family(target), target)
+                item(menu, "P&roperties", lambda: self.properties(target), target)
+                item(menu, "Process &Actions...", lambda: self.process_menu(target, pt), target)
+            item(menu, "Network Connections...", lambda: self.resources(network=True))
         menu.addSeparator()
         item(menu, "&Copy\tCtrl+C", table.copy)
         menu.exec_(pt)
         menu.deleteLater()
 
     def find(self):
-        if self.tabs.currentWidget() == self.service_page:
+        if self.current_table() == self.net.apps.table:
+            edit = self.net.apps.search
+        elif self.tabs.currentWidget() == self.service_page:
             edit = self.service_search
         else:
             self.tabs.setCurrentWidget(self.process_page)
@@ -646,6 +694,7 @@ class TaskManager(Actions, classic.Chrome, QWidget):
         s, self.delayed = self.delayed, None
         self.snapshot = s
         self.perf.sample(s)
+        self.sensors_action.setVisible(bool(s.get("temperatures")))
         self.net.sample(s)
         self.gpu.sample(s)
         self.drives.sample(s)
@@ -731,7 +780,8 @@ class TaskManager(Actions, classic.Chrome, QWidget):
             "allUsers": self.all_users.isChecked(),
             "perCore": self.perf.history.per_core,
             "kernelTimes": self.perf.history.kernel,
-            "virtual": self.net.all.isChecked(),
+            "virtual": self.net.adapters.all.isChecked(),
+            "networkLocal": self.net.apps.local.isChecked(),
             "tab": self.tabs.currentIndex(),
             "update": self.speed or 1000,
             "geometry": self.saveGeometry(),

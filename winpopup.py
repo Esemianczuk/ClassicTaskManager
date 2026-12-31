@@ -2,8 +2,17 @@
 
 from functools import partial
 from textwrap import wrap
+from typing import NamedTuple
 
 from wincanvas import clean, fit, length
+
+
+class HighlightedValue(NamedTuple):
+    """Color just the leading number of an inspectable information row."""
+
+    number: str
+    style: str
+    label: str
 
 
 class Dialogs:
@@ -33,8 +42,16 @@ class Dialogs:
     def checklist(self, title, items, current, callback, grid=False):
         self.open_dialog("check", title, items=items, chosen=set(current), submit=callback, grid=grid)
 
-    def inspect(self, title, pages, loader):
-        self.open_dialog("info", title, pages=pages, loader=loader, lines=["Reading..."], busy=False)
+    def inspect(self, title, pages, loader, *, immediate=False):
+        self.open_dialog(
+            "info",
+            title,
+            pages=pages,
+            loader=loader,
+            lines=["Reading..."],
+            busy=False,
+            immediate=immediate,
+        )
         self.load_page()
 
     def load_page(self):
@@ -58,7 +75,11 @@ class Dialogs:
             except Exception as e:
                 return [str(e)]
 
-        self.job(read, done, silent=True)
+        if d.get("immediate"):
+            # The sensor list formats an already captured snapshot. No I/O.
+            done(read())
+        else:
+            self.job(read, done, silent=True)
 
     def show_tree(self, root, rows, selected, build):
         d = self.open_dialog(
@@ -192,9 +213,12 @@ class Dialogs:
         w = min(c.w - 4, 104)
         h = c.h - 4
         lines = []
+        prefixes = {}
         cols = 1
         if k in ("menu", "check"):
-            w = min(w, max(32, length(d["title"]) + 8, max(length(label) for label, _ in d["items"]) + 9))
+            w = min(
+                w, max(32, length(d["title"]) + 8, max(length(label) for label, _ in d["items"]) + 9)
+            )
             if k == "check":
                 w = min(c.w - 4, max(w, 68 if d["grid"] else 46))
                 cols = max(1, (w - 4) // 12) if d["grid"] else 1
@@ -208,14 +232,14 @@ class Dialogs:
             lines = [s for v in d["lines"] for s in (wrap(clean(v, c.ascii), w - 6) or [""])]
             h = min(h, max(6, len(lines) + 4))
         elif k == "info":
-            lines = [
-                s
-                for v in d["lines"]
-                for s in (
-                    wrap(clean(v, c.ascii), w - 5, replace_whitespace=False, drop_whitespace=False)
+            for line in d["lines"]:
+                if isinstance(line, HighlightedValue):
+                    prefixes[len(lines)] = line
+                    line = line.number + line.label
+                lines.extend(
+                    wrap(clean(line, c.ascii), w - 5, replace_whitespace=False, drop_whitespace=False)
                     or [""]
                 )
-            ]
         x, y = d.get("point") or ((c.w - w) // 2, (c.h - h) // 2)
         x, y = max(0, min(x, c.w - w - 1)), max(0, min(y, c.h - h - 1))
         c.fill(x + 1, y + 1, w, h, " ", "shadow")
@@ -231,7 +255,9 @@ class Dialogs:
             left = x
             for j, page in enumerate(d["pages"]):
                 n = min(w // len(d["pages"]), len(page) + 3)
-                c.text(left, y, " " + fit(page, n - 1, c.ascii), "selected" if j == d["i"] else "bold")
+                c.text(
+                    left, y, " " + fit(page, n - 1, c.ascii), "selected" if j == d["i"] else "bold"
+                )
                 c.hit(left, y, n, 1, ("call", partial(self.change_section, j)))
                 left += n
             y += 1
@@ -262,7 +288,9 @@ class Dialogs:
             n = w // cols
             if not count:
                 c.text(x, y, "This process has exited.", "dim")
-            for j, (label, value) in enumerate(d["items"][d["top"] * cols : (d["top"] + rows) * cols]):
+            for j, (label, value) in enumerate(
+                d["items"][d["top"] * cols : (d["top"] + rows) * cols]
+            ):
                 i = j + d["top"] * cols
                 if k == "check":
                     label = ("[x] " if value in d["chosen"] else "[ ] ") + label
@@ -278,6 +306,9 @@ class Dialogs:
             c.fill(x, y, w, rows, " ", "paper")
             for j, line in enumerate(lines[d["top"] : d["top"] + rows]):
                 c.text(x + 1, y + j, fit(line, w - 1, c.ascii), "paper")
+                item = prefixes.get(d["top"] + j)
+                if item:
+                    c.text(x + 1, y + j, item.number, item.style)
         if k != "edit" and count > rows:
             if d["top"]:
                 c.text(x + w, y, "▲", "blue")

@@ -21,6 +21,8 @@ def duration(seconds):
 def fmt(v, kind):
     if v is None:
         return "—" if kind in ("pct", "rate", "kb", "size", "number", "speed") else ""
+    if kind == "temperature":
+        return f"{v:.1f} °C"
     if kind == "command":
         from winmon import safe_command as _safe_command
 
@@ -123,6 +125,22 @@ U_COLUMNS = [
     ("started", "Logon Time", 155, "stamp"),
     ("leader", "Leader PID", -82, "id"),
 ]
+A_NET_COLUMNS = [
+    ("name", "Application", 177, ""),
+    ("pid", "PID", 72, "id"),
+    ("tx", "Send/s", 94, "rate"),
+    ("rx", "Receive/s", 97, "rate"),
+    ("total", "Total/s", 98, "rate"),
+    ("tcp", "TCP", 55, "number"),
+    ("udp", "UDP", 52, "number"),
+    ("listeners", "Listening", 75, "number"),
+    ("members", "Processes", -86, "number"),
+    ("received", "TCP Received", -112, "size"),
+    ("sent", "TCP Sent", -112, "size"),
+    ("user", "User Name", -103, ""),
+]
+
+
 N_COLUMNS = [
     ("name", "Adapter Name", 178, ""),
     ("usage", "Network Utilization", 133, "pct"),

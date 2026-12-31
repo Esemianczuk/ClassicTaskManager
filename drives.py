@@ -16,7 +16,7 @@ from PyQt5.QtWidgets import (
 )
 
 from charts import LIME, YELLOW, History, Meter, Stats, layout, line
-from tables import Table, fmt
+from tables import Table, fmt, temperature_text
 
 
 from blockinfo import DriveMonitor as DriveMonitor
@@ -57,7 +57,14 @@ class _Activity(QGroupBox):
         grid.setContentsMargins(7, 6, 7, 7)
         self.meter, self.plot = Meter(), History()
         self.meter.setFixedWidth(49)
-        grid.addWidget(self.meter)
+        left = layout(None, 0, 1)
+        left.addWidget(self.meter, 1)
+        self.temp = QLabel()
+        self.temp.setTextFormat(Qt.RichText)
+        self.temp.setAlignment(Qt.AlignCenter)
+        self.temp.hide()
+        left.addWidget(self.temp)
+        grid.addLayout(left)
         grid.addWidget(self.plot, 1)
         self.setToolTip(
             "Time with I/O in progress, from 0 to 100%. Select this disk to see its transfer rates."
@@ -73,6 +80,10 @@ class _Activity(QGroupBox):
         busy = row["busy"]
         self.meter.set(busy, line(busy, "%"))
         self.plot.add(busy)
+        reading = row.get("temp")
+        self.temp.setVisible(reading is not None)
+        self.temp.setText(temperature_text(reading))
+        self.temp.setToolTip("Drive temperature. See View → Temperatures for source and sample age.")
 
     def select(self, selected):
         palette = self.palette()

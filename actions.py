@@ -63,14 +63,19 @@ class Actions:
         if self.snapshot:
             dialog.refresh(self.snapshot)
 
-    def resources(self):
+    def resources(self, network=False):
         for panel in self.panels:
             if isinstance(panel, ResourceMonitor):
+                if network:
+                    panel.tabs.setCurrentIndex(1)
                 panel.showNormal()
                 panel.raise_()
                 panel.activateWindow()
                 return
-        self.show_panel(ResourceMonitor(self))
+        panel = ResourceMonitor(self)
+        if network:
+            panel.tabs.setCurrentIndex(1)
+        self.show_panel(panel)
 
     def properties(self, row):
         if row and row.get("start") is not None:

@@ -10,7 +10,10 @@ from contextlib import suppress
 import psutil
 
 import processes
-from app_usage import summarize
+from app_usage import summarize_with_groups
+from netapps import aggregate
+from socketstats import SocketStats
+from temperatures import Temperatures, attach_drives
 from gpu import GpuMonitor
 from system_info import SystemMonitor, services, sessions
 
@@ -236,6 +239,8 @@ class Monitor:
     def __init__(self, *, icons=False):
         self.system = SystemMonitor()
         self.processes = processes.ProcessMonitor()
+        self.socket_stats = SocketStats()
+        self.sensors = Temperatures()
         self.gpu = self.windows = None
         self.gpu_error = self.window_error = ""
         try:
@@ -278,15 +283,31 @@ class Monitor:
         data["gpus"] = gpus
         data["gpu_error"] = self.gpu_error
         data["index"] = associate(rows, gpus)
-        windows = []
+        windows, membership = [], {}
         if self.windows is not None:
             try:
-                windows = summarize(self.windows.sample(), rows)
+                windows, membership = summarize_with_groups(self.windows.sample(), rows)
                 self.window_error = self.windows.error
             except Exception as exc:
                 self.window_error = _text(exc)
         data["windows"] = windows
         data["window_error"] = self.window_error
+        # Optional kernel interfaces must not interrupt process monitoring.
+        try:
+            sockets, notes = self.socket_stats.sample(rows)
+            data["net_apps"], data["net_external"] = aggregate(
+                sockets, data["index"], windows, membership
+            )
+            data["net_warning"] = " ".join(notes)
+        except (OSError, ValueError, RuntimeError) as exc:
+            data.update(
+                net_apps=[], net_external=[], net_warning="Socket statistics unavailable. " + _text(exc)
+            )
+        try:
+            data["temperatures"] = self.sensors.sample(gpus)
+            attach_drives(data.get("disks", []), data["temperatures"])
+        except (OSError, ValueError, RuntimeError):
+            data["temperatures"] = []
         if force or self.last_services is None or time.monotonic() - self.last_services >= 5:
             self._services()
         data.update(services=self.units, users=self.users, warnings=self.warnings)

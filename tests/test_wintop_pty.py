@@ -100,6 +100,14 @@ class WintopPTY(unittest.TestCase):
 
     def _exercise(self, ascii_only):
         self._launch(*(["--ascii"] if ascii_only else []))
+        mark = self._key(b"5")
+        self._expect(mark, rb"Adapters", "network subtab control")
+        mark = self._key(b"n")
+        self._expect(mark, rb"virtual", "adapter options")
+        mark = self._key(b"n")
+        self._expect(mark, rb"loopback", "application networking options")
+        self._key(b"l")
+        self._key(b"l")
         self._key(b"2")
         self._key(b"1")
         mark = len(self.output)
