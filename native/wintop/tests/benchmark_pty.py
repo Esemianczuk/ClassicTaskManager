@@ -17,7 +17,10 @@ import termios
 import time
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests"))
+from ctm_reference import load_reference
+
+ROOT = load_reference()
 
 
 def counters(pid):

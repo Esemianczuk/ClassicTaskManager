@@ -11,10 +11,14 @@ import sys
 import tempfile
 from pathlib import Path
 
-root = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(root / "tests"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests"))
+from ctm_reference import load_reference
+
+load_reference()
 from test_wintop_network import scoped, sensor
 from wincanvas import _PALETTE
+
+# isort: split
 from wintop import Wintop
 
 s = scoped()

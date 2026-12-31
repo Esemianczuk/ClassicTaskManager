@@ -9,7 +9,8 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
 gui=$1 core=$2 qt=$3 out=$4
 mkdir "$out"
 mkdir -p "$out"/{lib,plugins/platforms,licenses}
-cp "$root/LICENSE" "$out/"
+cp "$root/LICENSE" "$root/taskmgr.png" "$root"/native/packaging/{README.txt,THIRD-PARTY.txt,install.sh} "$out/"
+python3 "$root/native/packaging/notices.py" "$out/licenses/Rust-licenses.txt"
 cp "$gui/taskmgr" "$core"/{wintop,ctm-control} "$out/"
 cp "$core/libctm_core.so" "$out/lib/"
 for m in Core Gui Widgets DBus Network Concurrent XcbQpa; do
@@ -24,7 +25,7 @@ cp /usr/share/common-licenses/LGPL-3 "$out/licenses/"
 printf '[Paths]\nPrefix=.\nLibraries=lib\nPlugins=plugins\n' > "$out/qt.conf"
 patchelf --set-rpath '$ORIGIN/lib' "$out/taskmgr"
 for file in "$out"/{taskmgr,wintop,lib/*.so*,plugins/platforms/*.so}; do
-    resolution=$(env -u LD_LIBRARY_PATH ldd "$file")
+    resolution=$(unset LD_LIBRARY_PATH; ldd "$file")
     if grep -E 'not found' <<<"$resolution" || grep -F "$qt/" <<<"$resolution"; then
         echo "Unresolved or SDK-specific dependencies in $file" >&2
         exit 1

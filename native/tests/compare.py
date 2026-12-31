@@ -16,9 +16,10 @@ import tempfile
 import time
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT))
-TARGET = Path(os.getenv("CARGO_TARGET_DIR", ROOT / "native/target")).resolve()
+from ctm_reference import REPO, load_reference
+
+load_reference()
+TARGET = Path(os.getenv("CARGO_TARGET_DIR", REPO / "native/target")).resolve()
 LIB = TARGET / "release/libctm_core.so"
 
 

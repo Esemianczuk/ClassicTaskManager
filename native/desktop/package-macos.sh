@@ -1,8 +1,7 @@
 #!/bin/bash
 # Run on a Mac after building both Rust targets and the desktop CMake targets.
 # Set CMAKE_OSX_DEPLOYMENT_TARGET to match the Qt SDK at configure time.
-# The output is signed ad hoc for local tests. Distribution requires an
-# appropriate Developer ID signature and notarization.
+# Sign ad hoc. Developer ID and notarization are separate steps.
 set -euo pipefail
 if [[ $# != 4 ]]; then
     echo "Usage: bash package-macos.sh <desktop-build> <core-release> <Qt-prefix> <output.zip>" >&2
@@ -21,8 +20,13 @@ trap 'rm -rf -- "$stage"' EXIT
 bundle="$stage/Classic Task Manager"
 app="$bundle/Classic Task Manager.app"
 mkdir "$bundle"
-cp "$(dirname "$0")/../../LICENSE" "$bundle/LICENSE"
+root=$(cd "$(dirname "$0")/../.." && pwd)
+mkdir -p "$bundle/licenses"
+cp "$root/LICENSE" "$root"/native/packaging/{README.txt,THIRD-PARTY.txt} "$bundle/"
+cp "$root/native/packaging/LGPL-3" "$bundle/licenses/"
+python3 "$root/native/packaging/notices.py" "$bundle/licenses/Rust-licenses.txt"
 cp "$core/wintop" "$bundle/wintop"
+strip -S -x "$bundle/wintop"
 codesign --force --sign - --timestamp=none "$bundle/wintop"
 codesign --verify --strict "$bundle/wintop"
 "$bundle/wintop" --version
@@ -42,6 +46,7 @@ cp "$core/$dylib" "$frameworks/$dylib"
 old=$(otool -L "$exe" | sed -n 's/^[[:space:]]*\(.*libctm_core\.dylib\) (compatibility version.*$/\1/p')
 [[ -n "$old" ]]
 install_name_tool -id "@rpath/$dylib" "$frameworks/$dylib"
+strip -S -x "$frameworks/$dylib"
 install_name_tool -change "$old" "@rpath/$dylib" "$exe"
 "$qt/bin/macdeployqt" "$app" -always-overwrite -no-codesign
 

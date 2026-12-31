@@ -10,8 +10,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-root = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(root / "tests"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests"))
+from ctm_reference import load_reference
+
+load_reference()
 import test_wintop_pty as reference
 
 native = Path(sys.argv.pop(1)).resolve(strict=True)

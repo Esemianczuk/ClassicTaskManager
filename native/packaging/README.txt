@@ -1,21 +1,26 @@
-Classic Task Manager + wintop    0.1.0 native preview
-=====================================================
+Classic Task Manager + wintop    0.1.0
+=====================================
 
-Extract the whole folder onto an executable local drive. The desktop loads
-Qt 6 and the Rust library from this folder. Keep its contents together.
+Extract the entire folder to an executable drive. Keep the libraries and
+plug-ins next to the desktop application.
 
-Linux         ./taskmgr --tab performance --logical
+Linux         ./taskmgr --logical
 Windows       ClassicTaskManager.exe
 Apple Silicon Classic Task Manager.app
 
-Run ./wintop (Windows .\wintop.exe) in a terminal. Try --logical or --ascii.
-Press ? for keys. Use F9 for actions, c for CPU layout, h for temperatures,
-and n on Networking to switch between Applications and Adapters.
+On Linux, run bash install.sh to set up both commands and the desktop menu
+for your account. An existing Classic Task Manager installation is backed
+up before upgrading. Run taskmgr --isolated for temporary preferences.
 
-Use --isolated with the desktop to skip saved preferences and tray integration.
-This preview does not replace a previous installation. Process actions are
-real. Check the selected PID before confirming. Never run the entire monitor
-as root. The optional Linux helper is inactive in a portable installation.
+For the terminal run ./wintop --logical or .\wintop.exe --logical.
+Use ? for help, F9 for actions, c for CPU layout, h for temperatures
+and n on Networking for the adapter view.
 
-The source archive contains the build guide and measurement notes in native/.
-See LICENSE for the project license and the accompanying dependency notices.
+The apps manage real processes. Check the selected PID before confirming
+an action. Use a regular user account. On Linux the optional privilege
+helper requires separate installation by an administrator.
+
+Build instructions and full platform coverage
+https://github.com/Esemianczuk/ClassicTaskManager/tree/v0.1.0/native
+
+See LICENSE and the accompanying dependency notices.

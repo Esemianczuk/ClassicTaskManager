@@ -1,6 +1,6 @@
-# Native preview measurements
+# Classic Task Manager 0.1.0 measurements
 
-On this Linux workstation the new monitor sampled faster and both interfaces used less CPU and memory. This is a local preview. Matching every desktop interaction across all three operating systems remains unverified.
+On this Linux workstation the new monitor sampled faster and both interfaces used less CPU and memory. Matching every desktop interaction across all three operating systems remains unverified.
 
 ## Repeat run on the final build
 
@@ -37,11 +37,13 @@ In the first run the sampler median went from 184.61 to 55.67 ms. Desktop CPU an
 
 Qt interaction tests ran at 100%, 125%, 150% and 200% on each OS with the offscreen platform plug-in. They exercised tab navigation, table and process behavior, delayed refresh while a popup is open, properties switching, sensor availability and graph rendering. The Windows native platform plug-in was also exercised in the noninteractive session. Reference terminal comparisons used the original synthetic fixtures, excluding running clock digits, with zero text or style differences across 474,640 cells. No tests were run against unrelated processes or active user services.
 
-The native build stays separate until the remaining controls and desktop behavior are verified, including an interactive review on both remote systems. Where an operating system exposes no counter, the UI must continue to omit it or mark the individual measurement unavailable. Windows code signing and Mac notarization remain outstanding for public distribution.
+These results describe the native implementation before release packaging. The released binaries were rebuilt with local build paths removed and smoke-tested again. Windows binaries are unsigned and the Mac app has an ad hoc signature without notarization.
 
 ## Reproduce on Linux
 
-Build the release workspace and desktop as described in the [native guide](../README.md). Run the following from the repository root using the original Python dependencies, a live X11 session, Xvfb, xdotool, wmctrl, dbus-run-session and budgie-wm. Set the paths to match the chosen build directories. All destructive tests use their own disposable children.
+Use a full Git clone containing the baseline commit. The comparison scripts load that commit from the local object database into a temporary folder and clean it up on exit. A source ZIP lacks this history.
+
+Build the release workspace and desktop as described in the [native guide](../README.md). Run the following from the repository root using the original Python dependencies (PyQt5, psutil and dbus-python), a live X11 session, Xvfb, xdotool, wmctrl, dbus-run-session and budgie-wm. Set the paths to match the chosen build directories. All destructive tests use their own disposable children.
 
 ```sh
 export CARGO_TARGET_DIR="$PWD/native/target"
@@ -50,8 +52,8 @@ ui="$PWD/native/build/taskmgr"
 /usr/bin/python3 -B native/tests/compare.py --seconds 15
 bash native/tests/desktop.sh "$ui" 15
 /usr/bin/python3 -B native/wintop/tests/benchmark_pty.py "$bin/wintop" --seconds 20
-PYTHONPATH="$PWD" /usr/bin/python3 -B native/wintop/tests/layout_parity.py
-PYTHONPATH="$PWD" /usr/bin/python3 -B native/wintop/tests/pty_parity.py "$bin/wintop"
+/usr/bin/python3 -B native/wintop/tests/layout_parity.py
+/usr/bin/python3 -B native/wintop/tests/pty_parity.py "$bin/wintop"
 /usr/bin/python3 -B native/tests/smoke.py "$bin/libctm_core.so" "$bin/wintop"
 bash native/tests/desktop.sh "$ui" --window "$bin/libctm_core.so"
 ```

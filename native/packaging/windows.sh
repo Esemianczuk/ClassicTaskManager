@@ -9,7 +9,8 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
 desktop=$1 core=$2 qt=$3 compiler=$4 out=$5
 mkdir "$out"
 mkdir "$out"/{platforms,licenses}
-cp "$root/LICENSE" "$out/"
+cp "$root/LICENSE" "$root"/native/packaging/{README.txt,THIRD-PARTY.txt} "$out/"
+python3 "$root/native/packaging/notices.py" "$out/licenses/Rust-licenses.txt"
 cp "$desktop/taskmgr.exe" "$out/ClassicTaskManager.exe"
 cp "$core"/{wintop.exe,ctm_core.dll} "$out/"
 cp "$compiler"/bin/lib{gcc_s_seh-1,stdc++-6,winpthread-1}.dll "$out/"

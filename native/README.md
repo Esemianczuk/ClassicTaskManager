@@ -1,10 +1,10 @@
-# Classic Task Manager and wintop · Native preview
+# Classic Task Manager and wintop · Build and platform guide
 
 Run the desktop with `taskmgr --logical` for a graph per CPU. Run `wintop --logical` for the matching terminal view. Both read the same Rust monitor. Qt 6 Widgets draws the desktop in C++ and Ratatui draws the terminal. Neither executable starts a Python interpreter.
 
-The reference applications at the repository root are still the installed release. This branch keeps their source, tests and installers intact. See the [comparison and release criteria](benchmarks/README.md) before promoting the native clients.
+This directory contains the maintained applications. See the [release downloads and Linux installer](../README.md#download-and-run) and the [measurements and test coverage](benchmarks/README.md).
 
-## Try a local build
+## Run a release
 
 Extract the package into a folder where you can run executables. Keep all the libraries and plug-ins in their original positions. The Linux archive includes the Qt XCB plug-in and needs X11 or XWayland, the usual XCB system libraries and a suitable font. The desktop uses Tahoma when present and falls back to installed sans-serif fonts. No proprietary fonts are bundled.
 
@@ -14,7 +14,7 @@ Extract the package into a folder where you can run executables. Keep all the li
 | Windows x64 | `.\ClassicTaskManager.exe --isolated --logical` | `.\wintop.exe --logical` |
 | Apple Silicon | Open **Classic Task Manager.app** | `./wintop --logical` |
 
-The Mac build targets macOS 14.4 or later. It is ad hoc signed for testing and has no Apple notarization. Windows binaries are unsigned. The packages are for private evaluation.
+The Mac build targets macOS 14.4 or later. It is ad hoc signed for testing and has no Apple notarization. Windows binaries are unsigned.
 
 The desktop saves its own preferences. Add `--isolated` to use temporary preferences, skip tray integration and allow parallel instances. Process, window and service commands remain real in this mode. Run as a regular user. On Linux the optional, single-request `ctm-control` helper is inactive in the extracted directory. Qt can request authorization through polkit if an administrator places it under `/usr/local/libexec/classic-task-manager/` or `/usr/libexec/classic-task-manager/` with the file and all parent directories root-owned, free of symlinks and writable only by the owner. The monitor itself never needs to be installed setuid.
 
@@ -45,7 +45,7 @@ The classic title bar, controls, icon and graph grid use Qt logical coordinates.
 
 ## Build
 
-Use a current stable Rust toolchain with Cargo, CMake 3.21 or later, C++17, Ninja and the Qt 6 development SDK with Widgets, Network, Concurrent and Test. Release builds were tested with Qt 6.8.3 on Linux and Windows. Use a toolchain matching your Qt SDK. The commands below run from this directory, with a local target directory. On a no-exec mount place both build directories on an executable filesystem.
+Use a current stable Rust toolchain with Cargo, CMake 3.21 or later, C++17, Ninja and the Qt 6 development SDK with Widgets, Network, Concurrent and Test. Release builds were tested with Qt 6.8.3 on Linux and Windows and Qt 6.12.1 on Apple Silicon. Use a toolchain matching your Qt SDK. The commands below run from this directory, with a local target directory. On a no-exec mount place both build directories on an executable filesystem.
 
 ```sh
 export CARGO_TARGET_DIR="$PWD/target"
@@ -58,9 +58,9 @@ cargo test --release --locked --workspace
 ctest --test-dir build --output-on-failure
 ```
 
-For Linux, `bash packaging/linux.sh build "$CARGO_TARGET_DIR/release" "$QT_PREFIX" /path/to/new-folder` stages a portable directory with the Qt 6.8.3 gcc_64 SDK, patchelf and Debian license files. Copy in the matching ICU license. Generate the Cargo license inventory with `python3 packaging/notices.py /path/to/new-folder/licenses/Rust-licenses.txt` after fetching the locked dependencies. For a development build use `build/taskmgr` and `target/release/wintop`.
+For Linux, `bash packaging/linux.sh build "$CARGO_TARGET_DIR/release" "$QT_PREFIX" /path/to/new-folder` stages a portable directory with the Qt 6.8.3 gcc_64 SDK, patchelf and Debian license files. The packaging scripts use Python 3 to collect crate licenses offline. Run `cargo fetch --locked` first to make all targets available locally. Linux and Windows scripts use Bash on Linux. Copy the matching ICU license into the staged Linux package. For a development build use `build/taskmgr` and `target/release/wintop`.
 
-On macOS set `CMAKE_OSX_DEPLOYMENT_TARGET` to match the SDK when configuring CMake. Run `bash desktop/package-macos.sh build "$CARGO_TARGET_DIR/release" "$QT_PREFIX" /path/to/preview.zip` on the Mac. This uses macdeployqt, iconutil, install_name_tool and ad hoc codesigning.
+On macOS set `-DCMAKE_OSX_DEPLOYMENT_TARGET=14.4` when configuring CMake. For distribution, set Rust compiler path remapping for your Cargo home and build directory and check the release files for local paths. Run `bash desktop/package-macos.sh build "$CARGO_TARGET_DIR/release" "$QT_PREFIX" /path/to/ClassicTaskManager-0.1.0-macOS-arm64.zip` on the Mac. This uses macdeployqt, iconutil, install_name_tool and ad hoc codesigning.
 
 On Windows use PowerShell with Rust, Ninja and Qt on PATH. Match the Qt MinGW distribution to the Rust GNU target or use the corresponding MSVC tools. The tested Windows package used MinGW. Use windeployqt beside the built executable or stage the MinGW package with `packaging/windows.sh` on a POSIX cross-build host. The optional CMake target `ctm_windows_icon` regenerates the Explorer icon from the same drawing as the caption.
 
@@ -72,5 +72,7 @@ windeployqt --release build/taskmgr.exe
 cargo test --release --locked --workspace
 ctest --test-dir build --output-on-failure
 ```
+
+The historical rendering tests use Python and read a pinned revision from local Git history. See the [benchmark guide](benchmarks/README.md#reproduce-on-linux) for exact commands.
 
 The project is licensed under [GPLv3](../LICENSE). The supplied Qt libraries remain dynamically linked. Keep the corresponding dependency notices with any redistributed build.

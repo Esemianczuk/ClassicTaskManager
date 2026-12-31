@@ -10,7 +10,9 @@ import sys
 import time
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests"))
+from ctm_reference import load_reference
+
+load_reference()
 from test_gpu_actions import _CHILD
 
 

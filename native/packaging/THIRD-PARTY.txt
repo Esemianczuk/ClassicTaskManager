@@ -1,0 +1,13 @@
+Classic Task Manager uses the open source edition of Qt under the terms of
+the GNU Lesser General Public License version 3. Qt is dynamically linked.
+See licenses/LGPL-3 and LICENSE. The Qt libraries may be replaced with
+compatible builds. The Apple bundle must be signed again after replacement.
+
+Unmodified Qt Base sources for this release
+Linux and Windows    https://download.qt.io/archive/qt/6.8/6.8.3/submodules/qtbase-everywhere-src-6.8.3.tar.xz
+Apple Silicon        https://download.qt.io/archive/qt/6.12/6.12.1/submodules/qtbase-everywhere-src-6.12.1.tar.xz
+
+Rust crate versions and source checksums are in native/Cargo.lock. See
+licenses/Rust-licenses.txt for the dependency license inventory across
+targets. Linux includes ICU with its own license. Windows includes MinGW
+runtime libraries with licenses and the GCC Runtime Library Exception.
