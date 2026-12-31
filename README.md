@@ -1,0 +1,83 @@
+# Classic Task Manager for Linux
+
+A Windows XP Classic–style task manager for Linux desktops. Follow a window to its worker processes, find out which one is holding GPU memory, or pull up a green-on-black graph for every logical CPU.
+
+![Classic Task Manager switching between 64 logical CPU graphs, sortable application totals, an RTX 4090 and four physical drives](docs/classic-task-manager.gif)
+
+*Recorded on a Ryzen Threadripper 7970X with 32 cores and 64 threads, a GeForce RTX 4090, a WD_BLACK SN850X, two Samsung 870 QVO SSDs and a 20 TB HDD. The demo replays real measurements at an accelerated pace. Window and process names are masked. Account names, PIDs and device identifiers are omitted.*
+
+## Run it
+
+Tested on Ubuntu 22.04 with Budgie, X11 and Python 3.10. The Applications tab needs an EWMH window manager and XRes to verify local window ownership. The GPU view uses the NVIDIA driver's NVML library. Other views work without an NVIDIA card.
+
+On Ubuntu, install the system packages and run from a checkout.
+
+```sh
+sudo apt install python3-pyqt5 python3-psutil python3-dbus libxcb1 libxcb-res0 \
+    xdg-user-dirs desktop-file-utils libglib2.0-bin git
+git clone https://github.com/Esemianczuk/ClassicTaskManager.git
+cd ClassicTaskManager
+/usr/bin/python3 -B taskmgr.py
+```
+
+To add a launcher for your account, close Task Manager and run `/usr/bin/python3 -B install.py`. Open **Task Manager** from Applications, the desktop shortcut, or `~/.local/bin/taskmgr`. Starting it again brings the existing window forward. To update, close the app, pull the latest code and rerun the installer.
+
+The installer copies the runtime into `~/Applications/ClassicTaskManager` and creates user-level shortcuts. It leaves system defaults, dock pins, global key bindings and autostart alone. Settings live in `~/.config/ClassicTaskManager/TaskManager.conf`. The application draws the title bar, meters, graphs and icon and uses Tahoma when available.
+
+## What to try
+
+| View | Controls |
+| --- | --- |
+| **Applications** | Sort by CPU, memory, GPU activity or GPU memory. Hover over a counter for the group size and any missing readings. Double-click a window to switch to it. Ctrl-click multiple windows to tile or cascade them. |
+| **Processes** | Right-click a process to see its family tree, request termination, suspend, resume, change its nice level or choose CPU affinity. Double-click for paths, memory details, threads and open files. |
+| **Services** | Inspect loaded system and user services. Follow the main PID or start, stop and restart the unit. |
+| **Performance** | Right-click the CPU meter or any CPU graph to switch between one combined graph and one per logical CPU. Hover over an individual graph for its GHz reading. Enable kernel time to add a red trace. |
+| **Networking** | Pick an adapter for send and receive histories. Include virtual interfaces as needed. **Resource Monitor** shows TCP/UDP endpoints, disk activity by process and active local volumes. |
+| **Users** | Inspect login sessions, filter processes by user, switch, lock, or log off. |
+| **GPU** | Choose a card to see utilization, VRAM, temperature, power, clocks, video encode and decode, and the programs using the device. Right-click a row for the same process controls. |
+| **Drives** | Select a physical disk to compare read and write speeds, active time, IOPS, latency and queue depth. Click a column header to sort. Green tracks reads and yellow tracks writes. |
+
+## Shortcuts
+
+| Key | Action |
+| --- | --- |
+| **Ctrl+F** | Find a process by name, owner, PID, path or argument. Use `pid:123`, `ppid:123` or `uid:1000` for an exact match. On Services, search loaded units. |
+| **Ctrl+N** | Start a program with optional quoted arguments or open a file, folder or web address. |
+| **Delete** | Ask a window to close on Applications. Force-end the selected process on Processes or GPU after confirmation. |
+| **Shift+Delete** | Preview and end a process tree on Processes or GPU. Cancel is the default. |
+| **Alt+Enter** | Open Properties on Processes or GPU. |
+| **Ctrl+C** | Copy selected table rows. Right-click a header to choose columns. |
+| **F5** | Refresh even while paused. View → Update Speed sets a 0.5, 1 or 4 second interval, or pauses updates. Services and sessions normally refresh every 5 seconds. |
+| **Ctrl+Shift+F** | Toggle compact mode. Double-clicking a graph also works. Options → Always On Top keeps the window visible. |
+| **Ctrl+Tab** | Cycle through tabs. |
+| **Esc** | Clear a focused search, exit compact mode, or close Task Manager. |
+
+## Reading the counters
+
+- **Application totals** follow the verified X11 owner and its process tree. A separately windowed app starts a new group unless it matches its ancestor's executable and other available identity fields. Terminal windows include jobs below their shells. Multiple windows sharing a group repeat the same totals. A shared helper outside the tree can be missed. Headless jobs remain in Processes and GPU.
+- **CPU and memory** use machine-wide percentages and resident bytes. One busy logical CPU on a 64-thread machine contributes about 1.6%. The GHz display averages current reported frequencies, including idle CPUs, and shows the fastest current reading. Application RAM sums RSS, so shared pages may count more than once. Physical memory in use is total minus MemAvailable. Commit Charge uses Linux Committed_AS and CommitLimit. Sizes use powers of 1024.
+- **GPU activity** on Applications estimates combined activity by adding the available per-process streaming multiprocessor readings, capped at 100%. Overlapping work and gaps in driver sampling make this different from board utilization. With multiple GPUs, each process contributes its highest reported utilization and the sum of its known allocations. Graphics (**G**) and compute (**C**) contexts on the same GPU share one allocation total per PID. A dash means a counter is unavailable. On the GPU history graph, the yellow trace represents memory-controller activity.
+- **Drive pressure** has two views. Active time is the percentage of the interval a physical disk was busy. The separate system I/O pressure reading is Linux PSI `some avg10`, the recent percentage of time at least one task was stalled on I/O. The app reads kernel counters and cached model information. It does not open raw drives or issue SMART commands.
+
+## Process controls
+
+**End Task** requests a normal window close. **End Process** force-closes the entire process, including its GPU work. Suspending a job retains its allocations. A driver may finish submitted work before releasing memory. Systemd can restart supervised jobs, so use Services when you need to stop the unit.
+
+Task Manager verifies process start times and uses pidfds for signaling. Tree termination pauses the group, checks its threads, rescans for new descendants and signals children first. If preflight fails, it attempts to resume everything it paused. Detached jobs outside the tree are excluded. Linux may delay termination during uninterruptible I/O.
+
+The GUI runs as your normal user. Permission failures can offer a one-action authentication request via Polkit. Init, kernel threads, Task Manager itself and its ancestors are protected. X11 hang detection depends on client support for window-manager pings. Command lines may contain private information even with sensitive argument masking.
+
+## Development
+
+Run these from the checkout. The UI tests use a private display and require `xvfb` and `xauth`.
+
+```sh
+/usr/bin/python3 -B -m unittest discover -s tests -v
+CTM_TEST_UI=1 xvfb-run -a /usr/bin/python3 -B -m unittest discover -s tests -v
+```
+
+[Window integration tests](tests/test_windows.py) include instructions for an isolated Budgie session. To exercise real GPU actions with a disposable CUDA context, use `CTM_GPU_ACTION_TEST=1 /usr/bin/python3 -B tests/test_gpu_actions.py -v` when spare VRAM is available. The installer verifies the process helper digest. After reviewing any changes to `processes.py`, update `HELPER_HASH` in `actions.py` before reinstalling.
+
+## License
+
+Copyright © 2026 Eric Semianczuk. Released under the [GNU General Public License, version 3](LICENSE). The UI uses [PyQt5](https://www.riverbankcomputing.com/software/pyqt/intro).
