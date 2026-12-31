@@ -35,8 +35,8 @@ if(APPLE)
     set_target_properties(taskmgr PROPERTIES
         MACOSX_BUNDLE_BUNDLE_NAME "Classic Task Manager"
         MACOSX_BUNDLE_GUI_IDENTIFIER "com.github.Esemianczuk.ClassicTaskManager"
-        MACOSX_BUNDLE_BUNDLE_VERSION "0.2.0"
-        MACOSX_BUNDLE_SHORT_VERSION_STRING "0.2.0"
+        MACOSX_BUNDLE_BUNDLE_VERSION "0.2.1"
+        MACOSX_BUNDLE_SHORT_VERSION_STRING "0.2.1"
         MACOSX_BUNDLE_ICON_FILE "taskmgr.icns")
     add_executable(ctm_icons mac_icon.cpp)
     target_link_libraries(ctm_icons PRIVATE ctm_views)

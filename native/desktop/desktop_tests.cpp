@@ -207,6 +207,23 @@ static void verifyMerge(Manager& w) {
     ensure(picker, "Missing picker");
     QTest::keyClick(picker, Qt::Key_Escape);
     ensure(!w.combined->merged() && !QApplication::activePopupWidget(), "Cancel changed layout");
+    auto keyChoice = [&](QToolButton* button, Qt::Key direction, S name, Layout expected) {
+        QTest::mouseClick(button, Qt::LeftButton);
+        QTest::qWait(20);
+        auto* menu = QApplication::activePopupWidget();
+        auto* start = QApplication::focusWidget();
+        ensure(menu && start && menu->isAncestorOf(start), "Picker has no keyboard focus");
+        QTest::keyClick(start, direction);
+        auto* tile = QApplication::focusWidget();
+        ensure(tile && tile->objectName() == name, "Arrow key left the preview tiles");
+        QTest::keyClick(tile, Qt::Key_Return);
+        QTest::qWait(15);
+        ensure(w.combined->mode == expected && !QApplication::activePopupWidget(),
+               "Enter selected the wrong layout");
+    };
+    keyChoice(plus, Qt::Key_Right, "Stacked", Layout::Rows);
+    keyChoice(arrow, Qt::Key_Left, "Side by side", Layout::Columns);
+    w.combined->setMode(Layout::Separate);
 }
 static void verifyViews(Manager& w) {
     ensure(w.tabs->count() == 8, "Expected eight classic tabs");

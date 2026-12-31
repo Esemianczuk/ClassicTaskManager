@@ -24,13 +24,13 @@ In **wintop**, press **+**, choose a preview with the arrow keys and press **Ent
 
 ## Download and run
 
-Each archive contains **both applications**. Extract the entire folder before launching. [Verify the SHA-256 checksums](https://github.com/Esemianczuk/ClassicTaskManager/releases/download/v0.2.0/SHA256SUMS).
+Each archive contains **both applications**. Extract the entire folder before launching. [Verify the SHA-256 checksums](https://github.com/Esemianczuk/ClassicTaskManager/releases/download/v0.2.1/SHA256SUMS).
 
 | Platform | Desktop | Terminal |
 | --- | --- | --- |
-| [Linux x86-64](https://github.com/Esemianczuk/ClassicTaskManager/releases/download/v0.2.0/ClassicTaskManager-0.2.0-Linux-x86_64.tar.gz) | `./taskmgr` | `./wintop` |
-| [Windows x64](https://github.com/Esemianczuk/ClassicTaskManager/releases/download/v0.2.0/ClassicTaskManager-0.2.0-Windows-x64.zip) | `ClassicTaskManager.exe` | `.\wintop.exe` |
-| [Apple Silicon](https://github.com/Esemianczuk/ClassicTaskManager/releases/download/v0.2.0/ClassicTaskManager-0.2.0-macOS-arm64.zip) | `Classic Task Manager.app` | `./wintop` |
+| [Linux x86-64](https://github.com/Esemianczuk/ClassicTaskManager/releases/download/v0.2.1/ClassicTaskManager-0.2.1-Linux-x86_64.tar.gz) | `./taskmgr` | `./wintop` |
+| [Windows x64](https://github.com/Esemianczuk/ClassicTaskManager/releases/download/v0.2.1/ClassicTaskManager-0.2.1-Windows-x64.zip) | `ClassicTaskManager.exe` | `.\wintop.exe` |
+| [Apple Silicon](https://github.com/Esemianczuk/ClassicTaskManager/releases/download/v0.2.1/ClassicTaskManager-0.2.1-macOS-arm64.zip) | `Classic Task Manager.app` | `./wintop` |
 
 Linux window management needs X11 with an EWMH window manager and XRes. XWayland can see X11 clients only. Windows binaries are unsigned. The Apple Silicon app targets macOS 14.4 or later, is signed ad hoc and has no Apple notarization. macOS requires Accessibility permission to control other windows. [See the full platform matrix](native/README.md#what-varies-by-operating-system).
 
@@ -39,7 +39,7 @@ Linux window management needs X11 with an EWMH window manager and XRes. XWayland
 Close any previous installation, then run these commands in the download folder as your regular user.
 
 ```sh
-tar -xzf ClassicTaskManager-0.2.0-Linux-x86_64.tar.gz
+tar -xzf ClassicTaskManager-0.2.1-Linux-x86_64.tar.gz
 cd ClassicTaskManager
 bash install.sh
 ```

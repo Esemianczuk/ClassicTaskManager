@@ -20,7 +20,7 @@ The desktop saves its own preferences. Add `--isolated` to use temporary prefere
 
 ## Performance and GPU
 
-Click **+** between the two tabs to see layout previews. Choose **Side by side** for columns or **Stacked** for rows. Resize either pair by dragging the grip. Click **▾** to choose again, or **−** to separate. The desktop remembers both divider positions and the last layout. Use **System** and **GPU Processes** below the graphs for details. **Go To GPU** opens the matching client in the combined view.
+Click **+** between the two tabs to see layout previews. Click a preview or use the arrow keys and press **Enter**. **Esc** cancels. Choose **Side by side** for columns or **Stacked** for rows. Resize either pair by dragging the grip. Click **▾** to choose again, or **−** to separate. The desktop remembers both divider positions and the last layout. Use **System** and **GPU Processes** below the graphs for details. **Go To GPU** opens the matching client in the combined view.
 
 For the terminal, click the tab controls or press **+**, choose a preview and press **Enter**. **Esc** cancels and **−** separates. The terminal uses the layout for the current session. For a repeatable startup, use one of these commands.
 
@@ -73,7 +73,7 @@ ctest --test-dir build --output-on-failure
 
 For Linux, `bash packaging/linux.sh build "$CARGO_TARGET_DIR/release" "$QT_PREFIX" /path/to/new-folder` stages a portable directory with the Qt 6.8.3 gcc_64 SDK, patchelf and Debian license files. The packaging scripts use Python 3 to collect crate licenses offline. Run `cargo fetch --locked` first to make all targets available locally. Linux and Windows scripts use Bash on Linux. Copy the matching ICU license into the staged Linux package. For a development build use `build/taskmgr` and `target/release/wintop`.
 
-On macOS, use `CARGO_PROFILE_RELEASE_STRIP=none` for the Rust build if Xcode rejects stripped build-time plugins. The packaging script strips the distributed Rust binaries. Set `-DCMAKE_OSX_DEPLOYMENT_TARGET=14.4` when configuring CMake. For distribution, set Rust compiler path remapping for your Cargo home and build directory and check the release files for local paths. Run `bash desktop/package-macos.sh build "$CARGO_TARGET_DIR/release" "$QT_PREFIX" /path/to/ClassicTaskManager-0.2.0-macOS-arm64.zip` on the Mac. This uses macdeployqt, iconutil, install_name_tool and ad hoc codesigning.
+On macOS, use `CARGO_PROFILE_RELEASE_STRIP=none` for the Rust build if Xcode rejects stripped build-time plugins. The packaging script strips the distributed Rust binaries. Set `-DCMAKE_OSX_DEPLOYMENT_TARGET=14.4` when configuring CMake. For distribution, set Rust compiler path remapping for your Cargo home and build directory and check the release files for local paths. Run `bash desktop/package-macos.sh build "$CARGO_TARGET_DIR/release" "$QT_PREFIX" /path/to/ClassicTaskManager-0.2.1-macOS-arm64.zip` on the Mac. This uses macdeployqt, iconutil, install_name_tool and ad hoc codesigning.
 
 On Windows use PowerShell with Rust, Ninja and Qt on PATH. Match the Qt MinGW distribution to the Rust GNU target or use the corresponding MSVC tools. The tested Windows package used MinGW. Use windeployqt beside the built executable or stage the MinGW package with `packaging/windows.sh` on a POSIX cross-build host. The optional CMake target `ctm_windows_icon` regenerates the Explorer icon from the same drawing as the caption.
 

@@ -1,4 +1,4 @@
-Classic Task Manager + wintop    0.2.0
+Classic Task Manager + wintop    0.2.1
 =====================================
 
 Extract the entire folder to an executable drive. Keep the libraries and
@@ -26,6 +26,6 @@ an action. Use a regular user account. On Linux the optional privilege
 helper requires separate installation by an administrator.
 
 Build instructions and full platform coverage
-https://github.com/Esemianczuk/ClassicTaskManager/tree/v0.2.0/native
+https://github.com/Esemianczuk/ClassicTaskManager/tree/v0.2.1/native
 
 See LICENSE and the accompanying dependency notices.

@@ -81,6 +81,8 @@ class LayoutMenu final : public QMenu {
         right = new LayoutTile(false);
         for (auto* tile : {left, right}) {
             row->addWidget(tile);
+            tile->setCheckable(true);
+            tile->installEventFilter(this);
             connect(tile, &QToolButton::clicked, this, [this, tile, parent] {
                 close();
                 parent->setMode(tile == left ? Layout::Columns : Layout::Rows);
@@ -90,28 +92,40 @@ class LayoutMenu final : public QMenu {
         addAction(item);
     }
     void choose(QWidget* anchor, Layout mode) {
-        left->setCheckable(true);
-        right->setCheckable(true);
         left->setChecked(mode == Layout::Columns);
         right->setChecked(mode == Layout::Rows);
         popup(anchor->mapToGlobal(
             QPoint(anchor->width() / 2 - sizeHint().width() / 2, anchor->height() + 3)));
         (mode == Layout::Rows ? right : left)->setFocus(Qt::PopupFocusReason);
     }
+    // QToolButton can move focus out of a QWidgetAction before the key
+    // reaches the menu. Handle navigation at the focused tile as well.
+    bool eventFilter(QObject* object, QEvent* event) override {
+        if ((object == left || object == right) && event->type() == QEvent::KeyPress &&
+            navigate(static_cast<QKeyEvent*>(event)->key()))
+            return true;
+        return QMenu::eventFilter(object, event);
+    }
     void keyPressEvent(QKeyEvent* event) override {
-        switch (event->key()) {
+        if (!navigate(event->key()))
+            QMenu::keyPressEvent(event);
+    }
+    bool navigate(int key) {
+        switch (key) {
         case Qt::Key_Left:
-        case Qt::Key_Right:
         case Qt::Key_Up:
+            left->setFocus(Qt::TabFocusReason);
+            return true;
+        case Qt::Key_Right:
         case Qt::Key_Down:
-            (left->hasFocus() ? right : left)->setFocus(Qt::TabFocusReason);
-            break;
+            right->setFocus(Qt::TabFocusReason);
+            return true;
         case Qt::Key_Return:
         case Qt::Key_Enter:
             (right->hasFocus() ? right : left)->click();
-            break;
+            return true;
         default:
-            QMenu::keyPressEvent(event);
+            return false;
         }
     }
 };
