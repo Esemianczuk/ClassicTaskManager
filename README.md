@@ -1,5 +1,7 @@
 # Classic Task Manager + wintop
 
+**Native preview** · The Rust, Qt 6 and Ratatui build is in [native/](native/README.md). See its [benchmarks and platform coverage](native/benchmarks/README.md). The following instructions apply to the original Linux applications.
+
 Windows Classic–style task management for Linux, on the **desktop** and in the **terminal**. Follow a window to its worker processes, find out what's holding GPU memory, or end an entire process tree.
 
 ![Task Manager fades into wintop on matching views of 64 logical CPUs, an RTX 4090, four physical drives and application totals](docs/classic-task-manager.gif)
