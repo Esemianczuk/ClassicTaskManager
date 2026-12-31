@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import drives
+import blockinfo as drives
 
 _FIRST = (10, 0, 200, 300, 40, 0, 100, 500, 7, 400, 4000)
 _SECOND = (14, 0, 216, 330, 42, 0, 108, 530, 3, 1300, 6600)
@@ -145,7 +145,9 @@ class DriveInterfaceTests(unittest.TestCase):
         app = QApplication.instance() or QApplication([])
         classic.init_fonts()
         classic.apply_style()
-        monitor = drives.Drives()
+        from drives import Drives
+
+        monitor = Drives()
         monitor.resize(780, 475)
         monitor.show()
         sample = _samples([_disk(_FIRST)], [_disk(_SECOND)])[1][0]

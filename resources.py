@@ -1,12 +1,9 @@
 """Modeless disk and network detail views for the classic Task Manager."""
 
 import queue
-import re
-import socket
 import threading
 import time
 
-import psutil
 from PyQt5.QtCore import QAbstractTableModel, QModelIndex, Qt, QTimer
 from PyQt5.QtGui import QKeySequence
 from PyQt5.QtWidgets import (
@@ -26,6 +23,7 @@ from PyQt5.QtWidgets import (
 )
 
 from classic import Dialog
+from winmon import _connections, _mounts
 
 
 def _size(n):
@@ -45,54 +43,6 @@ def _rate(n):
 
 def _pid(n):
     return str(n)
-
-
-def _endpoint(addr):
-    if not addr:
-        return None
-    host = f"[{addr.ip}]" if ":" in addr.ip else addr.ip
-    return f"{host}:{addr.port}"
-
-
-def _connections(processes):
-    # Numeric addresses only. No DNS, port probes, or network requests.
-    rows = []
-    for c in psutil.net_connections(kind="inet"):
-        local, remote = _endpoint(c.laddr), _endpoint(c.raddr)
-        proc = processes.get(c.pid, {})
-        protocol = "TCP" if c.type == socket.SOCK_STREAM else "UDP"
-        if c.family == socket.AF_INET6:
-            protocol += "v6"
-        state = c.status.replace("_", " ").title() if c.status != "NONE" else None
-        identity = c.pid, proc.get("start"), protocol, local, remote, c.fd
-        rows.append((identity, proc.get("name"), c.pid, protocol, local, remote, state))
-    return rows
-
-
-def _mounts(active):
-    # Read the kernel's existing mount table. Never scan directories, query
-    # remote filesystems or autofs, open block devices, or poll idle mounts.
-    local_fs = {"ext2", "ext3", "ext4", "xfs", "vfat", "exfat", "ntfs3", "f2fs"}
-    rows = []
-    with open("/proc/self/mountinfo", encoding="utf8", errors="replace") as file:
-        for line in file:
-            mount, info = line.rstrip().split(" - ", 1)
-            fs, source = info.split()[:2]
-            if fs not in local_fs or not source.startswith("/dev/"):
-                continue
-            root, point = mount.split()[3:5]
-            if root != "/":
-                continue  # Bind mounts of subdirectories duplicate the volume.
-            point = re.sub(r"\\([0-7]{3})", lambda m: chr(int(m[1], 8)), point)
-            name = source[5:]
-            total = available = percent = None
-            if any(re.fullmatch(re.escape(d) + r"(?:p?\d+)?", name) for d in active):
-                try:
-                    total, _, available, percent = psutil.disk_usage(point)
-                except (OSError, psutil.Error):
-                    pass
-            rows.append((point, point, name, fs, total, available, percent))
-    return rows
 
 
 class _Rows(QAbstractTableModel):

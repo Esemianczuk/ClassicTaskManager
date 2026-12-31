@@ -1,14 +1,15 @@
 #!/usr/bin/python3
 """Install a private, self-contained copy of this app and user-level shortcuts."""
+
 import hashlib
 import os
-from pathlib import Path
 import shlex
 import shutil
 import subprocess
 import tempfile
+from pathlib import Path
 
-from actions import HELPER_HASH
+from elevation import HELPER_HASH
 
 source = Path(__file__).resolve().parent
 home = Path.home()
@@ -22,7 +23,10 @@ stamp = target / ".classic-task-manager-install"
 files = (
     "actions.py",
     "app_usage.py",
+    "blockinfo.py",
+    "columns.py",
     "drives.py",
+    "elevation.py",
     "LICENSE",
     "charts.py",
     "classic.py",
@@ -37,6 +41,7 @@ files = (
     "tables.py",
     "taskmgr.py",
     "windows.py",
+    "winmon.py",
     "taskmgr.png",
     "README.md",
 )
@@ -44,17 +49,25 @@ files = (
 
 def put(path, data, mode=0o644):
     path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
-        f.write(data)
-    os.chmod(f.name, mode)
-    os.replace(f.name, path)
+    with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
+        staged = Path(tmp) / path.name
+        staged.write_bytes(data)
+        staged.chmod(mode)
+        staged.replace(path)
 
 
 def install():
     if os.geteuid() == 0:
         raise SystemExit("Run this installer as your desktop user.")
-    if target.is_symlink() or (target.exists() and not stamp.is_file()):
+    if target.is_symlink() or (
+        target.exists()
+        and (stamp.is_symlink() or not stamp.is_file() or stamp.read_bytes() != marker.encode())
+    ):
         raise SystemExit(f"Unrecognized installation at {target}. No files changed.")
+    for name in files:
+        path = target / name
+        if path.is_symlink() or (path.exists() and not path.is_file()):
+            raise SystemExit(f"Refusing to replace an unexpected path at {path}.")
     use_shortcut = desktop_path != home and desktop_path.is_dir()
     for path in [app_entry, launcher] + ([shortcut] if use_shortcut else []):
         if path.is_symlink() or (path.exists() and marker not in path.read_text(errors="replace")):
@@ -79,7 +92,7 @@ Keywords=taskmgr;process;kill;tree;GPU;CPU;memory;monitor;performance;
     script = f"""#!/bin/sh
 {marker}
 export BAMF_DESKTOP_FILE_HINT={shlex.quote(str(app_entry))}
-exec /usr/bin/python3 -s -B {shlex.quote(str(target / 'taskmgr.py'))} "$@"
+exec /usr/bin/python3 -s -B {shlex.quote(str(target / "taskmgr.py"))} "$@"
 """
     with tempfile.TemporaryDirectory() as tmp:
         test = Path(tmp) / "classic-task-manager.desktop"

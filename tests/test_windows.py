@@ -13,6 +13,7 @@ Example from the application directory on Ubuntu Budgie:
     exit "$result"'
 """
 
+import importlib.util
 import os
 import struct
 import subprocess
@@ -27,6 +28,7 @@ import windows
 
 
 class WindowData(unittest.TestCase):
+    @unittest.skipUnless(importlib.util.find_spec("PyQt5"), "Desktop icon decoding requires PyQt5")
     def test_argb(self):
         # Small, full-size, then truncated oversize image.
         raw = struct.pack("=IIIII", 1, 1, 0xFF000000, 32, 32)
@@ -38,6 +40,10 @@ class WindowData(unittest.TestCase):
         self.assertEqual(image.pixel(0, 0), 0xFF336699)
         for broken in (b"", b"bad", b"\xff" * 16, b"\x00" * 16):
             self.assertIsNone(windows._icon(broken))
+
+    def test_missing_qt_does_not_break_icon_fallback(self):
+        with patch.dict(sys.modules, {"PyQt5.QtCore": None, "PyQt5.QtGui": None}):
+            self.assertIsNone(windows._icon(struct.pack("=III", 1, 1, 0xFF336699)))
 
     def test_tiling(self):
         area = (0, 35, 1001, 601)
@@ -109,6 +115,46 @@ class WindowIntegration(unittest.TestCase):
 
     def rows(self):
         return {r["xid"]: r for r in self.monitor.sample()}
+
+    def test_terminal_without_qt_or_icon_requests(self):
+        # The fixture creates real Qt windows. Observe one from a separate
+        # Python process with site-packages disabled and reject any Qt import.
+        script = """
+import sys
+
+class NoQt:
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname.startswith("PyQt"):
+            raise AssertionError(fullname)
+
+sys.meta_path.insert(0, NoQt())
+import windows
+request = windows._Display.request
+
+def checked_request(self, xid, name, *args):
+    assert name != "_NET_WM_ICON"
+    return request(self, xid, name, *args)
+
+windows._Display.request = checked_request
+xid, pid = map(int, sys.argv[1:])
+monitor = windows.WindowMonitor(icons=False)
+try:
+    for _ in range(2):
+        rows = {row["xid"]: row for row in monitor.sample()}
+        assert xid in rows, monitor.error
+        row = rows[xid]
+        assert row["pid"] == pid and row["verified"] and row["start"] is not None
+        assert row["icon"] is None and not monitor._cache
+        windows.validate_window(xid, row)
+finally:
+    monitor.close()
+"""
+        subprocess.run(
+            [sys.executable, "-B", "-S", "-c", script, str(self.ids[0]), str(os.getpid())],
+            cwd=Path(windows.__file__).resolve().parent,
+            check=True,
+            timeout=10,
+        )
 
     def until(self, test, timeout=3):
         end = time.monotonic() + timeout

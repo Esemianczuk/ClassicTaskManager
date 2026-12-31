@@ -6,7 +6,55 @@ A Windows XP Classic–style task manager for Linux desktops. Follow a window to
 
 *Recorded on a Ryzen Threadripper 7970X with 32 cores and 64 threads, a GeForce RTX 4090, a WD_BLACK SN850X, two Samsung 870 QVO SSDs and a 20 TB HDD. The demo replays real measurements at an accelerated pace. Window and process names are masked. Account names, PIDs and device identifiers are omitted.*
 
-## Run it
+## wintop in a terminal
+
+**wintop** brings the eight tabs, live counters and process controls to a Linux terminal. It uses Python's curses module and runs independently of the desktop app. Both interfaces use the same sampling code and process identity checks.
+
+![wintop switching to per-CPU history on a 64-thread Threadripper, then showing an RTX 4090 and four physical drives](docs/wintop.gif)
+
+*Captured in xterm with live readings at half-second intervals and played back faster. The GPU graph is expanded to keep client names out of the recording.*
+
+From the directory containing `wintop.py`, run the following on Ubuntu. The terminal version has no Qt dependency.
+
+```sh
+sudo apt install python3-psutil python3-dbus libxcb1 libxcb-res0
+/usr/bin/python3 -B wintop.py --logical
+```
+
+Run `/usr/bin/python3 -B install_wintop.py` to add the `wintop` command for your account. The installer writes to `~/Applications/wintop` and `~/.local/bin/wintop`. Run the same installer to update. It checks previously installed files for local changes. Keep `~/.local/bin` on your PATH.
+
+```sh
+wintop
+wintop --logical
+wintop --tab gpu --interval 0.5
+wintop --tab drives --ascii
+wintop --tab performance --once --width 120 --height 36
+```
+
+Use a UTF-8 terminal with 256 colors for the blue title bar, gray controls and green traces. The layout works at 80×24. Try 125×44 for more history and individual GHz labels on a 64-thread system. Use `--ascii` for fonts without box or Braille characters and `--no-color` for monochrome. A pipe or `TERM=dumb` produces one plain snapshot. Only an interactive session accepts controls.
+
+| Key or mouse action | Result |
+| --- | --- |
+| **1–8**, **Tab**, **Shift+Tab** | Change tabs. Use the arrows to select rows or pan columns. |
+| **F2**, **Ctrl+N** | Start a program with optional quoted arguments. |
+| **/**, **F3** | Filter by text, `pid:123`, `ppid:123` or `uid:1000`. Esc clears the filter. |
+| **F4**, **t** | Follow parents and descendants in a live tree. Enter opens actions for the selected process. |
+| **F5**, **F7** | Refresh now or pause and resume sampling. |
+| **F6**, **s**, click a header | Sort. Repeat to reverse direction. |
+| **F8**, right-click a header | Choose columns. Space toggles an entry and Enter applies. |
+| **F9**, **a**, right-click a row | Open actions, including priority, affinity, suspend and resume on process rows. |
+| **Enter**, double-click | Switch to a window or open process properties. Use left and right for detail pages. |
+| **Delete**, **K** | Close a window, force-end a process or preview a tree kill with K. Destructive process prompts default to Cancel. |
+| **Space** on Applications | Mark windows for group actions, including tile and cascade. |
+| **c**, right-click the CPU graph | Switch between total and logical CPU graphs. **k** toggles kernel time. |
+| **g**, right-click the GPU graph | Choose a GPU. The charts use counters exposed by NVML. Individual CUDA cores have no live chart. |
+| **z**, double-click a graph | Expand the graph view. Esc restores the table. |
+| **i**, **y**, **r** | Inspect all row fields and application accounting notes, copy selected fields with X11 `xclip`, or open Resource Monitor. |
+| **?**, **q** | Show help or quit. Esc dismisses a dialog. |
+
+Processes starts without a selection so the busiest entries stay in view. Select a row to follow that process through refreshes. When it exits, the selection clears. Settings and filters last for the current session. Over SSH, Processes is the default without a display. Applications needs a local X11 window manager. Services and Users need D-Bus, and the NVIDIA view needs the driver’s NVML library. Missing measurements appear as dashes. Check snapshots before sharing them because titles, paths and command arguments can contain private data.
+
+## Desktop installation
 
 Tested on Ubuntu 22.04 with Budgie, X11 and Python 3.10. The Applications tab needs an EWMH window manager and XRes to verify local window ownership. The GPU view uses the NVIDIA driver's NVML library. Other views work without an NVIDIA card.
 
@@ -24,7 +72,7 @@ To add a launcher for your account, close Task Manager and run `/usr/bin/python3
 
 The installer copies the runtime into `~/Applications/ClassicTaskManager` and creates user-level shortcuts. It leaves system defaults, dock pins, global key bindings and autostart alone. Settings live in `~/.config/ClassicTaskManager/TaskManager.conf`. The application draws the title bar, meters, graphs and icon and uses Tahoma when available.
 
-## What to try
+## Desktop controls
 
 | View | Controls |
 | --- | --- |
@@ -37,7 +85,7 @@ The installer copies the runtime into `~/Applications/ClassicTaskManager` and cr
 | **GPU** | Choose a card to see utilization, VRAM, temperature, power, clocks, video encode and decode, and the programs using the device. Right-click a row for the same process controls. |
 | **Drives** | Select a physical disk to compare read and write speeds, active time, IOPS, latency and queue depth. Click a column header to sort. Green tracks reads and yellow tracks writes. |
 
-## Shortcuts
+## Desktop shortcuts
 
 | Key | Action |
 | --- | --- |
@@ -76,8 +124,8 @@ Run these from the checkout. The UI tests use a private display and require `xvf
 CTM_TEST_UI=1 xvfb-run -a /usr/bin/python3 -B -m unittest discover -s tests -v
 ```
 
-[Window integration tests](tests/test_windows.py) include instructions for an isolated Budgie session. To exercise real GPU actions with a disposable CUDA context, use `CTM_GPU_ACTION_TEST=1 /usr/bin/python3 -B tests/test_gpu_actions.py -v` when spare VRAM is available. The installer verifies the process helper digest. After reviewing any changes to `processes.py`, update `HELPER_HASH` in `actions.py` before reinstalling.
+[Window integration tests](tests/test_windows.py) include instructions for an isolated Budgie session. To exercise real GPU actions with a disposable CUDA context, use `CTM_GPU_ACTION_TEST=1 /usr/bin/python3 -B tests/test_gpu_actions.py -v` when spare VRAM is available. The installer verifies the process helper digest. After reviewing any changes to `processes.py`, update `HELPER_HASH` in `elevation.py` before reinstalling.
 
 ## License
 
-Copyright © 2026 Eric Semianczuk. Released under the [GNU General Public License, version 3](LICENSE). The UI uses [PyQt5](https://www.riverbankcomputing.com/software/pyqt/intro).
+Copyright © 2026 Eric Semianczuk. Released under the [GNU General Public License, version 3](LICENSE). The desktop interface uses [PyQt5](https://www.riverbankcomputing.com/software/pyqt/intro).

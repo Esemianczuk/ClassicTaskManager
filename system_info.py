@@ -4,9 +4,13 @@ import os
 import time
 import socket
 from pathlib import Path
-import dbus
+
+try:
+    import dbus
+except ImportError:
+    dbus = None
 import psutil
-from drives import DriveMonitor
+from blockinfo import DriveMonitor
 
 
 def read(path, fallback=""):
@@ -152,6 +156,8 @@ class SystemMonitor:
 
 def services():
     """Read loaded service units from both service managers, including stopped units."""
+    if dbus is None:
+        return [], ["Service listing needs python3-dbus."]
     rows, warnings = [], []
     service = "org.freedesktop.systemd1"
     for scope, busclass in [("System", dbus.SystemBus), ("User", dbus.SessionBus)]:
@@ -203,6 +209,8 @@ def services():
 
 
 def sessions():
+    if dbus is None:
+        raise RuntimeError("Session listing needs python3-dbus.")
     bus = dbus.SystemBus(private=True)
     name = "org.freedesktop.login1"
     rows = []

@@ -1,8 +1,5 @@
 """Modeless, read-only process inspector. Only the selected tab reads procfs."""
 
-import os
-import re
-import shlex
 import time
 
 from PyQt5.QtCore import (
@@ -10,8 +7,8 @@ from PyQt5.QtCore import (
     QModelIndex,
     QObject,
     QRunnable,
-    QThreadPool,
     Qt,
+    QThreadPool,
     pyqtSignal,
     pyqtSlot,
 )
@@ -34,57 +31,10 @@ from PyQt5.QtWidgets import (
 
 import processes
 from classic import Dialog
+from winmon import _details, safe_command
 
+_safe_command = safe_command
 _MISSING = "—"
-_SENSITIVE = re.compile(
-    r"pass(word|wd|phrase)?$|token|secret|credential|authoriz|auth$|api.?key|"
-    r"private.?key|access.?key|cookie|bearer|session.?id|client.?key",
-    re.I,
-)
-_SCRIPTS = {"sh", "bash", "zsh", "dash", "ksh", "fish", "node", "perl", "ruby"}
-_STDIN = ("Standard input", "Standard output", "Standard error")
-
-
-def _safe_command(command):
-    """Mask common secret arguments and embedded scripts. Never read environ."""
-    if not command:
-        return _MISSING
-    try:
-        args = shlex.split(command)
-    except ValueError:
-        return _MISSING
-    result = []
-    hide = False
-    for arg in args:
-        if hide:
-            result.append("[hidden]")
-            hide = False
-            continue
-        name, sep, _ = arg.partition("=")
-        if (
-            (name in ("-e", "--eval", "--command") or re.fullmatch(r"-[a-zA-Z]*c", name))
-            and result
-            and (
-                os.path.basename(result[-1]) in _SCRIPTS
-                or os.path.basename(args[0]) in _SCRIPTS
-                or os.path.basename(args[0]).startswith("python")
-            )
-        ):
-            result.append(name)
-            result.append("[script hidden]")
-            break
-        if (name.startswith("-") or sep) and _SENSITIVE.search(name):
-            result.append(name + ("=[hidden]" if sep else ""))
-            hide = not sep
-        elif _SENSITIVE.search(arg) and (":" in arg or " " in arg):
-            result.append("[hidden]")
-        elif "://" in arg and ("@" in arg or "?" in arg):
-            result.append("[URL hidden]")
-        elif re.search(r"\b(?:sk-|gh[pousr]_|github_pat_|xox[baprs]-|eyJ)[A-Za-z0-9._-]{12,}", arg):
-            result.append("[hidden]")
-        else:
-            result.append(arg)
-    return shlex.join(result)
 
 
 def _size(value):
@@ -102,80 +52,6 @@ def _clock(seconds):
 
 def _percent(value):
     return _MISSING if value is None else f"{value:.1f}%"
-
-
-def _link(path):
-    return os.readlink(path).encode(errors="replace").decode().translate(processes._CLEAN)
-
-
-def _details(path, tab, command):
-    if tab == 0:
-        try:
-            cwd = _link(path + "/cwd")
-        except OSError:
-            cwd = _MISSING
-        return cwd, _safe_command(command)
-    if tab == 1:
-        memory = {}
-        with open(path + "/smaps_rollup", "rb") as source:
-            next(source, None)
-            for line in source:
-                key, _, value = line.partition(b":")
-                if value.strip().endswith(b"kB"):
-                    memory[key.decode()] = int(value.split()[0]) * 1024
-        memory["private"] = memory.get("Private_Clean", 0) + memory.get("Private_Dirty", 0)
-        memory["shared"] = memory.get("Shared_Clean", 0) + memory.get("Shared_Dirty", 0)
-        with open(path + "/status", "rb") as source:
-            for line in source:
-                key, _, value = line.partition(b":")
-                if key.startswith(b"Vm") and value.strip().endswith(b"kB"):
-                    memory[key.decode()] = int(value.split()[0]) * 1024
-        return memory
-    rows = []
-    if tab == 2:
-        for tid in os.listdir(path + "/task"):
-            try:
-                name, fields = processes._stat(path + "/task/" + tid)
-            except (FileNotFoundError, ProcessLookupError):
-                continue
-            state = fields[0].decode()
-            duration = (int(fields[11]) + int(fields[12])) / processes._HZ
-            rows.append(
-                (
-                    int(tid),
-                    name,
-                    processes._STATES.get(state, state),
-                    duration,
-                    int(fields[16]),
-                    int(fields[36]),
-                )
-            )
-    if tab == 3:
-        for fd in os.listdir(path + "/fd"):
-            try:
-                target = _link(path + "/fd/" + fd)
-            except (FileNotFoundError, ProcessLookupError):
-                continue
-            n = int(fd)
-            if n < 3:
-                kind = _STDIN[n]
-            else:
-                kind = next(
-                    (
-                        label
-                        for prefix, label in (
-                            ("socket:", "Socket"),
-                            ("pipe:", "Pipe"),
-                            ("anon_inode:", "Kernel object"),
-                            ("/dev/", "Device"),
-                            ("/memfd:", "Memory file"),
-                        )
-                        if target.startswith(prefix)
-                    ),
-                    "Path",
-                )
-            rows.append((n, kind, target))
-    return rows
 
 
 class _Results(QObject):

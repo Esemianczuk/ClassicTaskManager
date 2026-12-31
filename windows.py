@@ -12,9 +12,6 @@ import time
 from contextlib import closing
 from pathlib import Path
 
-from PyQt5.QtCore import Qt
-from PyQt5.QtGui import QImage
-
 
 class _Iterator(C.Structure):
     _fields_ = [("data", C.c_void_p), ("rem", C.c_int), ("index", C.c_int)]
@@ -145,6 +142,14 @@ def _icon(buf, target=32):
                 break
         pos = end
     if best:
+        # Only the desktop view needs Qt. Keep X11 enumeration and control
+        # usable on hosts with no PyQt installation.
+        try:
+            from PyQt5.QtCore import Qt
+            from PyQt5.QtGui import QImage
+        except ImportError:
+            return None
+
         w, h, pos, end = best
         argb = buf[pos * 4 : end * 4]
         image = QImage(argb, w, h, w * 4, QImage.Format_ARGB32).copy()
@@ -259,12 +264,13 @@ def _stamp():
 
 
 class WindowMonitor:
-    """Call sample on a single worker thread. No event loop is required."""
+    """Use a single thread. Pass icons=False to skip icon reads and Qt."""
 
-    def __init__(self, probe=True):
+    def __init__(self, probe=True, icons=True):
         self.error = ""
         self._display = None
         self._cache = {}
+        self._icons = icons
         self._pending = {}
         self._probe = probe
         self._next_probe = {}
@@ -361,11 +367,14 @@ class WindowMonitor:
             if not title:
                 continue
             state, start = _proc(pid) if verified else (None, None)
-            identity = pid, start, app
-            if xid not in self._cache or self._cache[xid][0] != identity:
-                d.watch(xid, 1 << 22)  # PropertyChangeMask for _NET_WM_ICON
-                pixels = d.reply(d.request(xid, "_NET_WM_ICON", 512 * 1024))
-                self._cache[xid] = identity, _icon(pixels)
+            icon = None
+            if self._icons:
+                identity = pid, start, app
+                if xid not in self._cache or self._cache[xid][0] != identity:
+                    d.watch(xid, 1 << 22)  # PropertyChangeMask for _NET_WM_ICON
+                    pixels = d.reply(d.request(xid, "_NET_WM_ICON", 512 * 1024))
+                    self._cache[xid] = identity, _icon(pixels)
+                icon = self._cache[xid][1]
             desktop = _number(props["_NET_WM_DESKTOP"])
             result.append(
                 {
@@ -375,7 +384,7 @@ class WindowMonitor:
                     "verified": verified,
                     "title": title,
                     "app": app,
-                    "icon": self._cache[xid][1],
+                    "icon": icon,
                     "desktop": -1 if desktop == 0xFFFFFFFF else desktop,
                     "status": self._status(d, xid, state, props["WM_PROTOCOLS"], now),
                     "minimized": d.atoms["_NET_WM_STATE_HIDDEN"] in states,
